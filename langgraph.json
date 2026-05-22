@@ -1,0 +1,8 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "food": "./nutrigraph_agent/agent.py:get_food_agent",
+    "suggestion": "./nutrisuggestion_agent/agent.py:get_suggestion_agent"
+  },
+  "env": ".env"
+}

@@ -1,0 +1,82 @@
+# docker-compose.yml — local orchestration for NutriGraph.
+#
+# One image (`nutrigraph:latest`) powers both services:
+#   - `backend`  serves the FastAPI + LangGraph API on host port 8000
+#   - `frontend` serves the test-console web UI on host port 8001
+#
+# The frontend reaches the backend over the compose-internal network as
+# `http://backend:8000`; browsers only ever touch localhost. Both services
+# share `./data` on the host, so all meals.csv / insights.csv /
+# meal_cluster_*.json writes survive `docker compose down`.
+#
+# Usage:
+#     docker compose up -d --build     # first run
+#     docker compose up -d             # subsequent runs (no rebuild)
+#     docker compose logs -f backend   # tail backend logs
+#     docker compose down              # stop + remove containers
+#     docker compose down -v           # ...also drop named volumes (none here)
+#
+# The `.env` at the repo root is loaded via `env_file:` so `OPENAI_API_KEY`
+# (and any LANGSMITH_* you set) flow into the backend container.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: nutrigraph:latest
+    container_name: nutrigraph-backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - .env
+    environment:
+      # Pin the app's writable paths to the bind-mounted /app/data so
+      # every CSV / cluster file lands on the host volume, not inside
+      # the container's ephemeral layer.
+      MEALS_CSV_PATH: /app/data/meals.csv
+      INSIGHTS_CSV_PATH: /app/data/insights.csv
+      MEAL_CLUSTER_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      # Slim image has no curl; use the stdlib instead so we don't pay
+      # for an extra package just to healthcheck.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  frontend:
+    image: nutrigraph:latest
+    container_name: nutrigraph-frontend
+    # Reuses the image built by the `backend` service — compose won't
+    # rebuild a second time. If the image doesn't exist yet, the
+    # `depends_on` below makes sure the backend's build runs first.
+    command: ["uvicorn", "frontend.server:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      # Points the proxy at the backend service via compose DNS.
+      MAIN_SERVER_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8001:8001"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=3).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

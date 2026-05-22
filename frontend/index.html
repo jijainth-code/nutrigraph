@@ -1,0 +1,3092 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NutriGraph Console</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --panel: #161a22;
+        --panel-2: #1e2330;
+        --border: #2a3142;
+        --text: #e6e9ef;
+        --muted: #8a93a6;
+        --accent: #6ea8fe;
+        --accent-dim: #334670;
+        --danger: #c53030;
+        --ok: #38a169;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        display: grid;
+        /* Row 1: header. Row 2: top-level tab bar (Dashboard / Raw log).
+           Row 3: whichever view is currently active (exactly one of <main>
+           or .log-view is un-hidden at a time, so only the active one
+           takes the row-3 slot). */
+        grid-template-rows: auto auto 1fr;
+      }
+      /* Safety: any element carrying the `hidden` attribute must stay
+         collapsed regardless of other `display:` rules from author CSS.
+         Needed because <main> sets its own `display: grid`, which would
+         otherwise out-cascade the UA `[hidden] { display: none }` rule. */
+      [hidden] { display: none !important; }
+      header {
+        padding: 10px 16px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+      header .target { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+      .dot.ok { background: var(--ok); }
+      .dot.bad { background: var(--danger); }
+      main {
+        display: grid;
+        grid-template-columns: minmax(480px, 1.4fr) minmax(360px, 1fr);
+        gap: 1px;
+        background: var(--border);
+        overflow: hidden;
+      }
+      section {
+        background: var(--panel);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      section > h2 {
+        margin: 0;
+        padding: 10px 14px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      section > h2 .spacer { flex: 1; }
+
+      /* Top-level view tabs (Dashboard / Raw log). Sits between <header>
+         and <main>. Each tab toggles a whole-screen view, so the active
+         view owns the full row-3 slot and the inactive one is removed
+         from layout entirely via [hidden]. */
+      .top-tabs {
+        display: flex;
+        gap: 2px;
+        padding: 6px 16px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .top-tabs .tab {
+        background: transparent;
+        border: 1px solid transparent;
+        color: var(--muted);
+        padding: 5px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .top-tabs .tab:hover { color: var(--accent); }
+      .top-tabs .tab.active {
+        color: var(--text);
+        background: var(--panel-2);
+        border-color: var(--border);
+      }
+
+      /* Full-width "Raw log" view — shown when its top-tab is active and
+         hidden otherwise. Uses the same section chrome as the dashboard
+         panes so it feels like the same app. */
+      .log-view {
+        background: var(--panel);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      /* Insights tab */
+      .insights-body {
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow-y: auto;
+        flex: 1;
+      }
+      .insights-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      .insights-head .user-line {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .insights-head .user-line .label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+      .insights-head .user-line .uid {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .insights-head .user-line .uid.missing { color: var(--muted); font-style: italic; }
+
+      /* Segmented "Plan" picker for meals_per_day (2 vs 3) */
+      .plan-seg {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .plan-seg .label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+      .plan-seg .seg {
+        display: inline-flex;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        overflow: hidden;
+        background: var(--bg);
+      }
+      .plan-seg .seg button {
+        background: transparent;
+        border: 0;
+        border-right: 1px solid var(--border);
+        color: var(--muted);
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        border-radius: 0;
+      }
+      .plan-seg .seg button:last-child { border-right: 0; }
+      .plan-seg .seg button:hover { color: var(--accent); }
+      .plan-seg .seg button.active {
+        background: var(--accent-dim);
+        color: #fff;
+      }
+      button, input, textarea, select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 6px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent-dim); color: var(--accent); }
+      button.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+      button.primary:hover { background: var(--accent); border-color: var(--accent); color: #0a0f1c; }
+      button.small { padding: 4px 8px; font-size: 12px; }
+      button.danger { color: #ffdede; border-color: var(--danger); background: rgba(197, 48, 48, 0.12); }
+      button.danger:hover { background: rgba(197, 48, 48, 0.24); color: #fff; }
+
+      /* Log */
+      #log { flex: 1; overflow-y: auto; padding: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+      .log-entry { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 10px; overflow: hidden; }
+      .log-head { padding: 6px 10px; background: var(--panel-2); display: flex; gap: 8px; align-items: center; font-size: 12px; }
+      .log-head .method { font-weight: 700; color: var(--accent); }
+      .log-head .status.ok { color: var(--ok); }
+      .log-head .status.bad { color: var(--danger); }
+      .log-head .time { color: var(--muted); margin-left: auto; }
+      .log-body { padding: 8px 10px; color: var(--muted); }
+      .log-body pre { margin: 6px 0 0 0; white-space: pre-wrap; word-wrap: break-word; color: var(--text); }
+      .hint { padding: 14px; color: var(--muted); font-size: 13px; }
+      .row { display: flex; gap: 6px; align-items: center; }
+
+      /* Meal parser */
+      .meal-form { padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+      .meal-form label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+      .meal-form input, .meal-form select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 6px 8px;
+        border-radius: 6px;
+      }
+      .meal-form input:focus, .meal-form select:focus { outline: none; border-color: var(--accent-dim); }
+      .meal-row { display: grid; grid-template-columns: 130px 1fr auto; gap: 6px; align-items: center; }
+      .meal-actions { display: flex; gap: 8px; margin-top: 4px; }
+      .meal-results { padding: 10px 12px; border-top: 1px solid var(--border); overflow-y: auto; flex: 1; }
+      .meal-results h3 { margin: 0 0 6px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+      .meal-results .err {
+        padding: 8px 10px;
+        border: 1px solid var(--danger);
+        background: rgba(197, 48, 48, 0.12);
+        border-radius: 6px;
+        color: #ffdede;
+        font-size: 12px;
+      }
+      table.results { width: 100%; border-collapse: collapse; font-size: 12px; }
+      table.results th, table.results td { padding: 5px 7px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+      table.results th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+      table.results .dom { color: var(--accent); font-weight: 600; }
+      table.results tr.editing { background: rgba(110, 168, 254, 0.07); }
+      table.results tr.saving td { opacity: 0.55; }
+      table.results .raw-cell { min-width: 180px; }
+      table.results .raw-edit { display: flex; gap: 4px; align-items: center; }
+      table.results .raw-edit input {
+        flex: 1;
+        background: var(--panel-2);
+        border: 1px solid var(--accent-dim);
+        color: var(--text);
+        padding: 4px 6px;
+        border-radius: 4px;
+        font: inherit;
+        font-size: 12px;
+      }
+      table.results .raw-edit input:focus { outline: none; border-color: var(--accent); }
+      table.results .row-actions { white-space: nowrap; }
+      table.results button.xs {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 2px 7px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 11px;
+      }
+      table.results button.xs:hover { border-color: var(--accent-dim); color: var(--accent); }
+      table.results button.xs.danger {
+        border-color: var(--danger);
+        background: rgba(197, 48, 48, 0.12);
+        color: #ffdede;
+      }
+      table.results button.xs.danger:hover {
+        background: rgba(197, 48, 48, 0.28);
+        color: #fff;
+        border-color: var(--danger);
+      }
+      .chip { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--panel-2); color: var(--text); font-size: 11px; margin-right: 3px; margin-bottom: 2px; }
+      /* Clickable date cell in the history table */
+      table.results td a.date-link {
+        color: var(--accent);
+        cursor: pointer;
+        text-decoration: none;
+        border-bottom: 1px dashed var(--accent-dim);
+      }
+      table.results td a.date-link:hover { color: #fff; border-bottom-color: var(--accent); }
+      table.results td a.date-link.active { color: #fff; border-bottom-style: solid; border-bottom-color: var(--accent); }
+      /* Chart panel (sits above the history table) */
+      .chart-panel { margin: 8px 0 12px 0; }
+      .chart-panel .chart-hint {
+        padding: 10px 12px;
+        border: 1px dashed var(--border);
+        border-radius: 6px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .chart-panel .chart-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+      .chart-panel .chart-head .spacer { flex: 1; }
+      .chart-panel img.chart-img {
+        max-width: 100%;
+        height: auto;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: #fff;
+        display: block;
+      }
+      .chart-panel .chart-loading {
+        padding: 28px 12px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 12px;
+        border: 1px dashed var(--border);
+        border-radius: 6px;
+      }
+      .chart-panel .chart-err {
+        padding: 10px 12px;
+        border: 1px solid var(--danger);
+        background: rgba(197, 48, 48, 0.12);
+        border-radius: 6px;
+        color: #ffdede;
+        font-size: 12px;
+      }
+
+      /* Caption for the per-day score table when it sits beneath the
+         weekly PNG. Gives the table its own clear context (date window
+         + today-excluded note) without reusing the chart-head controls. */
+      .scores-sub-head {
+        margin-top: 12px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        color: var(--muted);
+        letter-spacing: 0.02em;
+      }
+
+      /* Per-day 7 × 4 nutrient score table. Lives in the 7-day average
+         panel beneath the weekly PNG and gives a per-day breakdown of
+         the same window the bar chart averages. */
+      table.suggestion {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+      table.suggestion th, table.suggestion td {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+        text-align: center;
+      }
+      table.suggestion thead th {
+        color: var(--muted);
+        font-weight: 600;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        background: var(--panel);
+      }
+      table.suggestion tbody tr:last-child td { border-bottom: 0; }
+      table.suggestion td.day {
+        text-align: left;
+        white-space: nowrap;
+        color: var(--text);
+      }
+      table.suggestion td.day .weekday {
+        color: var(--muted);
+        font-size: 11px;
+        margin-right: 4px;
+      }
+      table.suggestion td.score {
+        font-family: ui-monospace, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      table.suggestion td.meals {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      /* Score cells are tinted by how close the value is to that column's
+         target (set in config.py). Zero = "no meals that day" -> muted. */
+      table.suggestion td.score.s-none  { color: var(--muted); }
+      table.suggestion td.score.s-low   { color: #fca5a5; background: rgba(197, 48, 48, 0.12); }
+      table.suggestion td.score.s-mid   { color: #fcd34d; background: rgba(217, 119, 6, 0.14); }
+      table.suggestion td.score.s-high  { color: #86efac; background: rgba(21, 128, 61, 0.18); }
+      table.suggestion tfoot td {
+        background: var(--panel);
+        color: var(--muted);
+        font-size: 11px;
+        border-top: 1px solid var(--border);
+      }
+      table.suggestion tfoot td.target-row {
+        font-family: ui-monospace, Menlo, monospace;
+        color: var(--text);
+      }
+
+      /* AI-generated coach suggestions — sits below the score table in the
+         same Suggestion panel. Two cards with a left accent bar; a small
+         meta strip reports which model + window produced them. */
+      .ai-suggestions {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--panel-2);
+      }
+      .ai-suggestions-head {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .ai-suggestions-head .ai-pending {
+        margin-left: auto;
+        font-size: 11px;
+        letter-spacing: 0;
+        text-transform: none;
+        color: var(--accent);
+      }
+      .ai-suggestions-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .ai-suggestion {
+        padding: 8px 10px 8px 12px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-left: 3px solid var(--accent-dim);
+        border-radius: 5px;
+      }
+      .ai-suggestion-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+        margin-bottom: 4px;
+      }
+      .ai-suggestion-text {
+        color: var(--text);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .ai-suggestion-skeleton {
+        height: 46px;
+        border-radius: 5px;
+        background: linear-gradient(
+          90deg,
+          var(--panel) 0%,
+          var(--border) 50%,
+          var(--panel) 100%
+        );
+        background-size: 200% 100%;
+        animation: ai-shimmer 1.4s ease-in-out infinite;
+      }
+      @keyframes ai-shimmer {
+        0%   { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+      .ai-suggestions-meta {
+        margin-top: 8px;
+        font-size: 11px;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .ai-suggestions-meta code {
+        color: var(--text);
+      }
+
+      /* Cooldown banner shown above the two suggestion cards when the
+         backend returned a cached row (config.AGENT_DEVMODE=False and
+         a prior insight is still within the 7-day window). Yellow-ish
+         amber palette to read as "info / gentle warning" rather than
+         an error — the user isn't blocked, they're just seeing
+         already-generated guidance. */
+      .ai-suggestions-cooldown {
+        margin-bottom: 10px;
+        padding: 8px 10px;
+        border: 1px solid rgba(217, 119, 6, 0.45);
+        border-left: 3px solid #d97706;
+        border-radius: 5px;
+        background: rgba(217, 119, 6, 0.10);
+        color: #fcd34d;
+        font-size: 12px;
+        line-height: 1.45;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .ai-suggestions-cooldown strong {
+        color: #fde68a;
+      }
+      .ai-suggestions-cooldown .ai-cooldown-badge {
+        flex: 0 0 auto;
+        padding: 2px 6px;
+        border-radius: 3px;
+        background: rgba(217, 119, 6, 0.30);
+        color: #fde68a;
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      /* Inline citation pills inside a suggestion's text.
+         Day citations are blue, meal citations are green. We use CSS
+         color-mix against the existing accent/border variables so the
+         pills blend with the dark panel chrome without introducing new
+         hard-coded colors. `title` attribute gives a minimal hover
+         tooltip (just the raw date/meal string). */
+      .ai-cite {
+        display: inline;
+        padding: 1px 6px;
+        margin: 0 1px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        border: 1px solid transparent;
+        cursor: help;
+      }
+      .ai-cite-day {
+        color: #cfe8ff;
+        background: color-mix(in oklab, #3d7fff 22%, var(--panel));
+        border-color: color-mix(in oklab, #3d7fff 50%, var(--border));
+      }
+      .ai-cite-meal {
+        color: #d6f5dc;
+        background: color-mix(in oklab, #2ea36a 22%, var(--panel));
+        border-color: color-mix(in oklab, #2ea36a 50%, var(--border));
+      }
+
+      /* =====================================================================
+         Quick add — consumer-grade, one-meal-at-a-time entry.
+
+         Layout philosophy: a single centered "card" with numbered questions
+         that match the mock. The view takes over the row-3 slot (same as
+         Raw log) so the dashboard's multi-column density doesn't leak in.
+         All colors reuse the existing palette — no new theme tokens.
+         ===================================================================== */
+      .quick-view {
+        background: var(--bg);
+        overflow-y: auto;
+        padding: 24px 16px 48px;
+        min-height: 0;
+      }
+      .quick-card {
+        max-width: 720px;
+        margin: 0 auto;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 22px 22px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .quick-card > header {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 14px;
+      }
+      .quick-card > header h2 {
+        margin: 0;
+        font-size: 18px;
+        letter-spacing: 0;
+        text-transform: none;
+        padding: 0;
+        border: 0;
+        color: var(--text);
+      }
+      .quick-card > header .subtitle {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .quick-field { display: flex; flex-direction: column; gap: 10px; }
+      .quick-field > .q-label {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .quick-field > .q-label .q-num { color: var(--muted); font-weight: 700; }
+      .quick-field > .q-hint {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: -6px;
+      }
+
+      /* Login block — user picker acts as the "login" affordance. */
+      .quick-login {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+        align-items: stretch;
+      }
+      .quick-login select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 14px;
+      }
+      .quick-login select:focus { outline: none; border-color: var(--accent-dim); }
+      .quick-login .uid-readout {
+        grid-column: 1 / -1;
+        font-size: 11px;
+        color: var(--muted);
+        font-family: ui-monospace, Menlo, monospace;
+      }
+      .quick-login .uid-readout.active { color: var(--ok); }
+
+      /* Meta row — date + plan segment side by side. */
+      .quick-meta {
+        display: grid;
+        grid-template-columns: minmax(160px, 1fr) auto;
+        gap: 14px;
+        align-items: end;
+      }
+      .quick-meta .field-small {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .quick-meta .field-small > span {
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .quick-meta input[type="date"] {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 10px;
+        border-radius: 8px;
+        font-size: 14px;
+        color-scheme: dark;
+      }
+      .quick-meta input[type="date"]:focus { outline: none; border-color: var(--accent-dim); }
+
+      /* 3 time-of-day cards. Grid so cards stay equal-width, each card is
+         its own <button> so keyboard + screen readers treat it as a radio-
+         like control. Active state uses the ok-green accent (matches the
+         mock's highlighted "Morning" card). */
+      .time-cards {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .time-card {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 12px 14px;
+        background: var(--panel-2);
+        border: 1.5px solid var(--border);
+        border-radius: 10px;
+        cursor: pointer;
+        transition: border-color .12s ease, background .12s ease, color .12s ease;
+      }
+      .time-card:hover { border-color: var(--accent-dim); }
+      .time-card .tc-top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text);
+      }
+      .time-card .tc-icon {
+        width: 22px; height: 22px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted);
+      }
+      .time-card .tc-icon svg { width: 100%; height: 100%; display: block; }
+      .time-card .tc-range { font-size: 11px; color: var(--muted); padding-left: 30px; }
+      .time-card.active {
+        border-color: var(--ok);
+        background: color-mix(in oklab, var(--ok) 12%, var(--panel-2));
+      }
+      .time-card.active .tc-top { color: #d6f5dc; }
+      .time-card.active .tc-icon { color: var(--ok); }
+      .time-card.active .tc-range { color: color-mix(in oklab, var(--ok) 55%, var(--muted)); }
+      .time-card:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      /* "What did you eat?" textarea. Border turns green on focus — same
+         accent as the active time-card — so both primary inputs in the
+         card feel part of the same flow. */
+      .food-input-wrap { position: relative; }
+      .food-input {
+        width: 100%;
+        min-height: 110px;
+        background: var(--panel-2);
+        border: 1.5px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 12px 14px 26px;
+        font: inherit;
+        font-size: 14px;
+        line-height: 1.5;
+        resize: vertical;
+        transition: border-color .12s ease;
+      }
+      .food-input::placeholder {
+        color: var(--muted);
+        opacity: 0.75;
+        line-height: 1.5;
+      }
+      .food-input:focus { outline: none; border-color: var(--ok); }
+      .food-counter {
+        position: absolute;
+        right: 12px;
+        bottom: 8px;
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        pointer-events: none;
+      }
+      .food-counter.over { color: var(--danger); }
+
+      /* Submit row */
+      .quick-submit-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        justify-content: flex-end;
+        border-top: 1px solid var(--border);
+        padding-top: 14px;
+      }
+      .quick-submit-row .hint-left {
+        margin-right: auto;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .quick-submit-row button.primary {
+        padding: 9px 18px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .quick-submit-row button.primary:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+        background: var(--panel-2);
+        border-color: var(--border);
+        color: var(--muted);
+      }
+      .quick-submit-row button.primary:disabled:hover {
+        background: var(--panel-2);
+        border-color: var(--border);
+        color: var(--muted);
+      }
+
+      /* Result card shown after a successful parse. Reuses chip styling
+         from the dashboard so the two flows feel coherent. */
+      .quick-result {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .quick-result .ok-banner {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--ok);
+        font-weight: 600;
+      }
+      .quick-result .ok-banner .dot {
+        width: 8px; height: 8px; background: var(--ok); border-radius: 50%;
+      }
+      .quick-result .res-raw {
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .quick-result .res-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .quick-result .res-scores {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .quick-result .score-tile {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        text-align: left;
+      }
+      .quick-result .score-tile .label {
+        font-size: 10px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .quick-result .score-tile .value {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .quick-result .score-tile.dominant {
+        border-color: var(--accent-dim);
+        background: color-mix(in oklab, var(--accent) 12%, var(--panel));
+      }
+      .quick-result .res-dom {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .quick-result .res-dom code {
+        color: var(--accent);
+        background: var(--panel);
+        padding: 1px 6px;
+        border-radius: 4px;
+      }
+      .quick-result .res-assumptions {
+        font-size: 12px;
+        color: var(--muted);
+        font-style: italic;
+      }
+      .quick-result .res-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+      .quick-error {
+        padding: 10px 12px;
+        border: 1px solid var(--danger);
+        background: rgba(197, 48, 48, 0.12);
+        border-radius: 8px;
+        color: #ffdede;
+        font-size: 13px;
+      }
+
+      /* Row that houses the "What did you eat?" label on the left and the
+         slot-status pill + Edit/Cancel controls on the right. Keeps the
+         Edit affordance anchored to the field it modifies. */
+      .q-label-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .q-slot-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .q-status-pill {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .q-status-pill::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        display: inline-block;
+      }
+      .q-status-pill.locked {
+        color: var(--warn, #d69e2e);
+        border-color: color-mix(in oklab, var(--warn, #d69e2e) 40%, var(--border));
+        background: color-mix(in oklab, var(--warn, #d69e2e) 10%, var(--panel-2));
+      }
+      .q-status-pill.editing {
+        color: var(--accent);
+        border-color: var(--accent-dim);
+        background: color-mix(in oklab, var(--accent) 10%, var(--panel-2));
+      }
+      /* Readonly textarea — visual cue that typing is currently locked.
+         We use `readonly` (not `disabled`) so the value is still in the
+         form + screen-reader accessible; disabled would strip both. */
+      .food-input[readonly] {
+        background: var(--panel-2);
+        color: var(--muted);
+        cursor: not-allowed;
+        border-style: dashed;
+      }
+      .food-input[readonly]:focus {
+        outline: none;
+        border-color: var(--border);
+      }
+
+      /* Notifications panel inside the Quick add card.
+         Surfaces days in the last 30 where the user logged fewer meals
+         than the per-day plan recorded on those rows. Lives directly
+         below the submit row so it's visible every time the view
+         opens. */
+      .quick-notifications {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .quick-notifications .qn-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .quick-notifications .qn-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
+        letter-spacing: 0.02em;
+      }
+      .quick-notifications .qn-sub {
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .quick-notifications .qn-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+      .quick-notifications .qn-empty {
+        font-size: 12px;
+        color: var(--muted);
+        padding: 6px 2px;
+      }
+      .quick-notifications .qn-empty.qn-ok {
+        color: var(--ok);
+      }
+      .quick-notifications .qn-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-left: 3px solid var(--warn, #d69e2e);
+        border-radius: 6px;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+      .quick-notifications .qn-item:hover,
+      .quick-notifications .qn-item:focus-visible {
+        background: color-mix(in oklab, var(--warn, #d69e2e) 8%, var(--panel));
+        border-color: color-mix(in oklab, var(--warn, #d69e2e) 45%, var(--border));
+        outline: none;
+      }
+      .quick-notifications .qn-item:active {
+        transform: translateY(1px);
+      }
+      .quick-notifications .qn-date {
+        color: var(--text);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .quick-notifications .qn-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+      }
+      .quick-notifications .qn-count {
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 1px 8px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .quick-notifications .qn-missing {
+        font-size: 11px;
+        color: var(--warn, #d69e2e);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>NutriGraph Console</h1>
+      <span class="target">target: <code>__MAIN_URL__</code></span>
+      <span class="row"><span id="healthDot" class="dot"></span><span id="healthText" style="font-size:12px;color:var(--muted)">checking…</span></span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="small" id="pingBtn">Ping /health</button>
+    </header>
+    <!-- Top-level view tabs. "Data" = the legacy meals dashboard
+         (form + full history table + charts + Insights). "Add meals" =
+         the consumer-grade one-at-a-time entry screen, which is what
+         the app boots into. "Raw log" = full-width API call log.
+         Exactly one of <main> / .log-view / .quick-view is un-hidden
+         at any time. -->
+    <nav class="top-tabs" id="topTabs">
+      <button class="tab active" data-view="quick">Add meals</button>
+      <button class="tab" data-view="dashboard">Data</button>
+      <button class="tab" data-view="log">Raw log</button>
+    </nav>
+    <main hidden>
+      <!-- Left pane: Meals (form + history) -->
+      <section>
+        <h2>
+          Meals
+          <span class="spacer"></span>
+          <button class="small" id="downloadCsvBtn">Download CSV</button>
+        </h2>
+        <form id="mealForm" class="meal-form">
+            <label>
+              Date
+              <input type="date" id="mealDate" required />
+            </label>
+            <label>
+              User
+              <div class="row" style="gap:6px">
+                <select id="mealUserSelect" style="flex:1"></select>
+                <button type="button" class="small" id="refreshUsersBtn" title="Reload users from CSV">⟳</button>
+              </div>
+              <span id="mealUserIdReadout" style="font-size:11px;color:var(--muted);margin-top:2px;font-family:ui-monospace,Menlo,monospace">(a new UUID will be generated on submit)</span>
+            </label>
+            <!-- Plan picker: stamps `meals_per_day` on every row this form
+                 writes. The daily progress chart reads it straight off the
+                 row later — there's no separate Insights-side toggle. -->
+            <label>
+              Plan
+              <div class="plan-seg" id="formPlanSeg" style="margin-top:4px">
+                <div class="seg" role="radiogroup" aria-label="Meals per day">
+                  <button type="button" data-mpd="2" aria-pressed="false">2 meals/day</button>
+                  <button type="button" data-mpd="3" class="active" aria-pressed="true">3 meals/day</button>
+                </div>
+              </div>
+              <span style="font-size:11px;color:var(--muted);margin-top:2px">
+                Saved per meal. Daily chart reads this back automatically.
+              </span>
+            </label>
+            <div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Meals</div>
+              <div id="mealRows"></div>
+              <div class="meal-actions">
+                <button type="button" class="small" id="addMealBtn">+ Add meal</button>
+                <button type="button" class="small" id="loadUserBtn">Load my rows</button>
+                <span class="spacer" style="flex:1"></span>
+                <button type="submit" class="primary">Parse meals</button>
+              </div>
+            </div>
+          </form>
+          <div class="meal-results" id="mealResults">
+            <h3>Results</h3>
+            <div class="hint" style="padding:0">Submit a day's meals to see scored rows here.</div>
+          </div>
+      </section>
+
+      <!-- Right pane: Insights (always visible next to Meals on the
+           dashboard view; hidden entirely on the Raw log view since
+           <main> as a whole is hidden). -->
+      <section>
+        <h2>
+          Insights
+          <span class="spacer"></span>
+        </h2>
+        <div class="insights-body">
+          <div class="insights-head">
+            <div class="user-line">
+              <span class="label">User</span>
+              <span class="uid missing" id="insightsUserReadout">(pick a user on the Data tab)</span>
+            </div>
+          </div>
+          <!-- Each panel owns its own Generate button — placed inline with
+               the panel so the action sits right next to where the chart
+               will appear. Chart render replaces the innerHTML; pressing
+               ✕ restores this initial state.
+
+               `suggestionInsightsPanel` goes first (above the daily chart)
+               so it reads top-to-bottom as: past week context → today →
+               7-day average. -->
+          <div class="chart-panel" id="suggestionInsightsPanel"></div>
+          <div class="chart-panel" id="dailyInsightsPanel"></div>
+          <div class="chart-panel" id="weeklyInsightsPanel"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Full-width Raw log view. Takes over the row-3 slot when its tab
+         is active; otherwise stays [hidden] and contributes no layout.
+         The #log element lives here (and only here) so new API calls
+         land in the right place whether or not the view is currently
+         visible. -->
+    <section class="log-view" id="viewLog" hidden>
+      <h2>
+        Raw log
+        <span class="spacer"></span>
+        <button class="small" id="clearLogBtn">Clear log</button>
+      </h2>
+      <div id="log"><div class="hint">Every API call the UI makes will be logged here.</div></div>
+    </section>
+
+    <!-- "Add meals" view — single-meal, numbered-questions entry screen
+         aimed at end users rather than API power users. This is the
+         default landing view; the "Data" tab holds the power-user
+         dashboard with the full history table, charts, and Insights. -->
+    <section class="quick-view" id="viewQuick">
+      <div class="quick-card">
+        <header>
+          <h2>Log a meal</h2>
+          <span class="subtitle">One entry at a time — great for eating-right-now logs.</span>
+        </header>
+
+        <!-- "Login": pick an existing user or create a fresh one. We
+             intentionally reuse the user_id concept from the Meals tab
+             (no real auth) so rows land under the same account across
+             tabs. -->
+        <div class="quick-field">
+          <div class="q-label">Who are you?</div>
+          <div class="quick-hint q-hint">Pick an existing account or create a new one — your meals get stored under that user_id.</div>
+          <div class="quick-login">
+            <select id="quickUserSelect" aria-label="Account"></select>
+            <button type="button" class="small" id="quickRefreshUsersBtn" title="Reload users from CSV">⟳</button>
+            <span class="uid-readout" id="quickUserReadout">(a new UUID will be generated on submit)</span>
+          </div>
+        </div>
+
+        <!-- Date + plan. Kept compact so the main focus stays on the
+             two big questions below. -->
+        <div class="quick-field">
+          <div class="quick-meta">
+            <label class="field-small">
+              <span>When was this?</span>
+              <input type="date" id="quickDate" required />
+            </label>
+            <div class="field-small">
+              <span>Meals per day</span>
+              <div class="plan-seg" id="quickPlanSeg">
+                <div class="seg" role="radiogroup" aria-label="Meals per day">
+                  <button type="button" data-mpd="2" aria-pressed="false">2</button>
+                  <button type="button" data-mpd="3" class="active" aria-pressed="true">3</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Q1: When did you eat? Three big cards with inline SVG
+             icons. Each card sets `data-time` which becomes the meal's
+             `time` slot on submit. -->
+        <div class="quick-field">
+          <div class="q-label"><span class="q-num">1.</span> When did you eat?</div>
+          <div class="time-cards" id="quickTimeCards" role="radiogroup" aria-label="Time of day">
+            <button type="button" class="time-card active" data-time="morning" role="radio" aria-checked="true">
+              <span class="tc-top">
+                <span class="tc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+                  </svg>
+                </span>
+                Morning
+              </span>
+              <span class="tc-range">6 AM – 12 PM</span>
+            </button>
+            <button type="button" class="time-card" data-time="afternoon" role="radio" aria-checked="false">
+              <span class="tc-top">
+                <span class="tc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4"></circle>
+                    <path d="M12 3v1M12 20v1M5.3 5.3l.7.7M17.95 17.95l.7.7M3 12h1M20 12h1M5.3 18.7l.7-.7M17.95 6.05l.7-.7"></path>
+                  </svg>
+                </span>
+                Afternoon
+              </span>
+              <span class="tc-range">12 PM – 6 PM</span>
+            </button>
+            <button type="button" class="time-card" data-time="night" role="radio" aria-checked="false">
+              <span class="tc-top">
+                <span class="tc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                  </svg>
+                </span>
+                Night
+              </span>
+              <span class="tc-range">6 PM – 12 AM</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Q2: What did you eat? Free-form text — the LLM parses it
+             into component foods. 200-char budget is a soft UX cap, not
+             an API limit.
+
+             When the selected (user, date, time) already has a row in
+             meals.csv, the textarea is loaded with that row's raw_input
+             and locked (readonly). The Edit button unlocks it so the
+             user can modify in place without switching to the Meals tab;
+             submit then hits PUT /meals/row/{index} instead of POST
+             /meals/parse. -->
+        <div class="quick-field">
+          <div class="q-label-row">
+            <div class="q-label"><span class="q-num">2.</span> What did you eat?</div>
+            <div class="q-slot-controls">
+              <span class="q-status-pill" id="quickSlotPill" hidden></span>
+              <button type="button" class="small" id="quickEditBtn" hidden>Edit</button>
+              <button type="button" class="small" id="quickCancelBtn" hidden>Cancel</button>
+            </div>
+          </div>
+          <div class="q-hint" id="quickFoodHint">Type in your meal (natural language works best)</div>
+          <div class="food-input-wrap">
+            <textarea
+              id="quickFood"
+              class="food-input"
+              maxlength="200"
+              placeholder="Example: egg sandwich and coffee&#10;chicken shawarma, fries and coke"
+              rows="4"
+            ></textarea>
+            <span class="food-counter" id="quickFoodCounter">0/200</span>
+          </div>
+        </div>
+
+        <!-- Submit + result area -->
+        <div class="quick-submit-row">
+          <span class="hint-left" id="quickHint">Tip: one submit = one meal row.</span>
+          <button type="button" class="primary" id="quickSubmitBtn" disabled>Log this meal</button>
+        </div>
+        <div id="quickResult"></div>
+
+        <!-- Under-logged days notifier.
+             Scans up to the last 30 calendar days of the selected user's
+             meals.csv rows and lists any date whose row count is lower
+             than the `meals_per_day` plan stored on those rows. -->
+        <div class="quick-notifications" id="quickNotifications">
+          <div class="qn-head">
+            <span class="qn-title">Notifications · under-logged days</span>
+            <span class="qn-sub" id="qnSub"></span>
+          </div>
+          <div class="qn-body" id="qnBody">
+            <div class="qn-empty">Pick an account above to see under-logged days.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <script>
+      const els = {
+        log: document.getElementById("log"),
+        clearLogBtn: document.getElementById("clearLogBtn"),
+        pingBtn: document.getElementById("pingBtn"),
+        healthDot: document.getElementById("healthDot"),
+        healthText: document.getElementById("healthText"),
+      };
+
+      function escapeHtml(s) {
+        return String(s ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+      }
+
+      function fmtJson(obj) {
+        try { return JSON.stringify(obj, null, 2); } catch { return String(obj); }
+      }
+
+      function logEntry({ method, path, status, requestBody, responseBody, error }) {
+        const entry = document.createElement("div");
+        entry.className = "log-entry";
+        const head = document.createElement("div");
+        head.className = "log-head";
+        const statusCls = error || (status && status >= 400) ? "bad" : "ok";
+        const statusText = error ? "ERR" : status;
+        head.innerHTML = `
+          <span class="method">${method}</span>
+          <span>${path}</span>
+          <span class="status ${statusCls}">${statusText}</span>
+          <span class="time">${new Date().toLocaleTimeString()}</span>
+        `;
+        const body = document.createElement("div");
+        body.className = "log-body";
+        const parts = [];
+        if (requestBody !== undefined) parts.push(`<div>request:</div><pre>${escapeHtml(fmtJson(requestBody))}</pre>`);
+        if (responseBody !== undefined) parts.push(`<div>response:</div><pre>${escapeHtml(fmtJson(responseBody))}</pre>`);
+        if (error) parts.push(`<div>error:</div><pre>${escapeHtml(String(error))}</pre>`);
+        body.innerHTML = parts.join("");
+        entry.appendChild(head);
+        entry.appendChild(body);
+        els.log.prepend(entry);
+      }
+
+      async function apiCall(method, path, body) {
+        const opts = { method, headers: { "Content-Type": "application/json" } };
+        if (body !== undefined) opts.body = JSON.stringify(body);
+        let status = 0, data = undefined, error = undefined;
+        try {
+          const r = await fetch(path, opts);
+          status = r.status;
+          try { data = await r.json(); } catch { data = { raw: await r.text() }; }
+        } catch (e) {
+          error = e.message || String(e);
+        }
+        logEntry({ method, path, status, requestBody: body, responseBody: data, error });
+        if (error) throw new Error(error);
+        if (status >= 400) {
+          const detail = (data && (data.detail || data.error)) || `HTTP ${status}`;
+          throw new Error(detail);
+        }
+        return data;
+      }
+
+      async function checkHealth() {
+        try {
+          const r = await apiCall("GET", "/api/health");
+          if (r && r.status === "ok") {
+            els.healthDot.className = "dot ok";
+            els.healthText.textContent = "main server ok";
+          } else {
+            els.healthDot.className = "dot bad";
+            els.healthText.textContent = "unexpected";
+          }
+        } catch (e) {
+          els.healthDot.className = "dot bad";
+          els.healthText.textContent = "unreachable";
+        }
+      }
+
+      els.clearLogBtn.onclick = () => { els.log.innerHTML = ""; };
+      els.pingBtn.onclick = checkHealth;
+
+      // --- Meal parser UI ---
+      const mealEls = {
+        form: document.getElementById("mealForm"),
+        date: document.getElementById("mealDate"),
+        userSelect: document.getElementById("mealUserSelect"),
+        userReadout: document.getElementById("mealUserIdReadout"),
+        refreshUsersBtn: document.getElementById("refreshUsersBtn"),
+        rows: document.getElementById("mealRows"),
+        addBtn: document.getElementById("addMealBtn"),
+        loadUserBtn: document.getElementById("loadUserBtn"),
+        results: document.getElementById("mealResults"),
+        downloadBtn: document.getElementById("downloadCsvBtn"),
+        planSeg: document.getElementById("formPlanSeg"),
+      };
+
+      const NEW_USER_VALUE = "__new__";
+
+      // Eating plan that will be stamped on every row this form submits.
+      // Lives at module scope so the segmented control below can mutate it
+      // and `mealForm`'s submit handler can read it without a DOM lookup.
+      let formMealsPerDay = 3;
+
+      mealEls.planSeg.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-mpd]");
+        if (!btn) return;
+        const mpd = Number(btn.dataset.mpd);
+        if (mpd === formMealsPerDay) return;
+        formMealsPerDay = mpd;
+        for (const b of mealEls.planSeg.querySelectorAll("button[data-mpd]")) {
+          const on = Number(b.dataset.mpd) === mpd;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        }
+      });
+
+      function selectedUserId() {
+        const v = mealEls.userSelect.value;
+        return v === NEW_USER_VALUE ? "" : v;
+      }
+
+      function updateUserReadout() {
+        const uid = selectedUserId();
+        mealEls.userReadout.textContent = uid
+          ? `user_id: ${uid}`
+          : "(a new UUID will be generated on submit)";
+      }
+
+      async function refreshUsers(preserve = null) {
+        // Remember either the caller-provided UUID, or whatever is currently
+        // picked, so refreshing doesn't reset the user's selection.
+        const wanted = preserve ?? selectedUserId();
+        let users = [];
+        try {
+          const data = await apiCall("GET", "/api/meals/users");
+          users = data.users || [];
+        } catch (err) {
+          // If the main server is offline we still keep the "(new user)" option.
+          users = [];
+        }
+        const opts = [
+          `<option value="${NEW_USER_VALUE}">+ new user (auto-generate UUID)</option>`,
+        ];
+        for (const u of users) {
+          const short = String(u.user_id).slice(0, 8);
+          const label = `${short}… · ${u.row_count} row${u.row_count === 1 ? "" : "s"} · last ${u.last_date || "—"}`;
+          opts.push(`<option value="${escapeHtml(u.user_id)}">${escapeHtml(label)}</option>`);
+        }
+        mealEls.userSelect.innerHTML = opts.join("");
+        if (wanted && [...mealEls.userSelect.options].some((o) => o.value === wanted)) {
+          mealEls.userSelect.value = wanted;
+        } else {
+          mealEls.userSelect.value = NEW_USER_VALUE;
+        }
+        updateUserReadout();
+      }
+
+      mealEls.userSelect.addEventListener("change", updateUserReadout);
+      mealEls.refreshUsersBtn.onclick = () => refreshUsers();
+
+      function addMealRow(time = "morning", food = "") {
+        const row = document.createElement("div");
+        row.className = "meal-row";
+        row.innerHTML = `
+          <select data-field="time">
+            <option value="morning">morning</option>
+            <option value="afternoon">afternoon</option>
+            <option value="night">night</option>
+          </select>
+          <input type="text" data-field="food" placeholder="e.g. egg sandwich and orange juice" />
+          <button type="button" class="small danger" data-action="remove">remove</button>
+        `;
+        row.querySelector('[data-field="time"]').value = time;
+        row.querySelector('[data-field="food"]').value = food;
+        row.querySelector('[data-action="remove"]').onclick = () => row.remove();
+        mealEls.rows.appendChild(row);
+      }
+
+      function collectMeals() {
+        const out = [];
+        for (const row of mealEls.rows.querySelectorAll(".meal-row")) {
+          const time = row.querySelector('[data-field="time"]').value.trim();
+          const food = row.querySelector('[data-field="food"]').value.trim();
+          if (food) out.push({ time, food });
+        }
+        return out;
+      }
+
+      function normalizeRow(r) {
+        return {
+          row_index: r.row_index,
+          date: r.date,
+          time: r.time,
+          raw_input: r.raw_input,
+          foods_detected: Array.isArray(r.foods_detected)
+            ? r.foods_detected
+            : (r.foods_detected || "").split("|").filter(Boolean),
+          protein_score: r.protein_score,
+          carb_score: r.carb_score,
+          vegetable_score: r.vegetable_score,
+          fat_score: r.fat_score,
+          dominant_category: r.dominant_category,
+          assumptions: r.assumptions || "",
+        };
+      }
+
+      function rowInnerHtml(r, editable) {
+        const chips = r.foods_detected
+          .map((f) => `<span class="chip">${escapeHtml(f)}</span>`)
+          .join("");
+        const actionBtns = editable && r.row_index !== undefined
+          ? `<button class="xs" data-act="edit" data-idx="${r.row_index}">Edit</button>
+             <button class="xs danger" data-act="delete" data-idx="${r.row_index}">Delete</button>`
+          : "";
+        // Date cell is always clickable — it fetches the progress chart for
+        // that (user, date) pair. `aria-label` gives screen readers context
+        // since the cell visually shows just the date.
+        const activeCls = r.date === lastChartDate ? " active" : "";
+        const dateCell = `<a class="date-link${activeCls}" data-date="${escapeHtml(r.date)}" title="Show progress chart for ${escapeHtml(r.date)}" aria-label="Show progress chart for ${escapeHtml(r.date)}">${escapeHtml(r.date)}</a>`;
+        return `
+          <td>${dateCell}</td>
+          <td>${escapeHtml(r.time)}</td>
+          <td class="raw-cell">${escapeHtml(r.raw_input)}</td>
+          <td>${chips}</td>
+          <td>${r.protein_score}</td>
+          <td>${r.carb_score}</td>
+          <td>${r.vegetable_score}</td>
+          <td>${r.fat_score}</td>
+          <td class="dom">${escapeHtml(r.dominant_category)}</td>
+          <td>${escapeHtml(r.assumptions || "")}</td>
+          <td class="row-actions">${actionBtns}</td>
+        `;
+      }
+
+      // Keep the last rendered (editable) rows so Save can update a single
+      // <tr> in place without re-fetching the whole history. We also stash
+      // the owning user_id and last-clicked chart date so the chart panel
+      // can re-render after an edit without the user having to click again.
+      let lastRenderedRows = [];
+      let lastUserId = null;
+      let lastChartUrl = null;   // active blob: URL, so we can revoke it
+      let lastChartDate = null;
+
+      function renderMealResults(data, headingOverride, opts = {}) {
+        const editable = !!opts.editable;
+        const rows = (data.rows || []).map(normalizeRow);
+        lastRenderedRows = editable ? rows.slice() : [];
+        lastUserId = data.user_id || null;
+        // A fresh render invalidates any previously-shown chart — revoke the
+        // blob URL to avoid leaking it and reset the active-date highlight.
+        resetChartPanel();
+
+        const heading = headingOverride ||
+          `Results — user <code>${escapeHtml(data.user_id || "")}</code> · ${rows.length} row(s) appended to <code>${escapeHtml(data.csv_path || "meals.csv")}</code>`;
+        if (!rows.length) {
+          mealEls.results.innerHTML = `<h3>${heading}</h3><div class="hint" style="padding:0">No rows.</div>`;
+          return;
+        }
+        let html = `
+          <h3>${heading}</h3>
+          <div class="chart-panel" id="chartPanel">
+            <div class="chart-hint">Click any date in the table below to render that day's progress chart here.</div>
+          </div>
+          <table class="results">
+            <thead>
+              <tr>
+                <th>date</th>
+                <th>time</th>
+                <th>raw input</th>
+                <th>foods detected</th>
+                <th>P</th><th>C</th><th>V</th><th>F</th>
+                <th>dominant</th>
+                <th>assumptions</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+        `;
+        for (const r of rows) {
+          const key = r.row_index !== undefined ? r.row_index : "";
+          html += `<tr data-idx="${key}">${rowInnerHtml(r, editable)}</tr>`;
+        }
+        html += "</tbody></table>";
+        mealEls.results.innerHTML = html;
+      }
+
+      function resetChartPanel() {
+        if (lastChartUrl) {
+          URL.revokeObjectURL(lastChartUrl);
+          lastChartUrl = null;
+        }
+        lastChartDate = null;
+      }
+
+      // Click delegation for Edit / Save / Cancel buttons AND the clickable
+      // date links inside the results table. Attached once at mount; handlers
+      // look each target up via data attributes.
+      mealEls.results.addEventListener("click", async (e) => {
+        const dateLink = e.target.closest("a.date-link");
+        if (dateLink) {
+          e.preventDefault();
+          const date = dateLink.dataset.date;
+          if (date) await showChart(date);
+          return;
+        }
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        const act = btn.dataset.act;
+        const idx = Number(btn.dataset.idx);
+        const tr = btn.closest("tr");
+        if (!tr) return;
+        if (act === "edit") startEdit(tr, idx);
+        else if (act === "cancel") cancelEdit(tr, idx);
+        else if (act === "save") await saveEdit(tr, idx);
+        else if (act === "delete") await deleteRow(tr, idx);
+      });
+
+      function syncDateLinkHighlight(activeDate) {
+        for (const link of mealEls.results.querySelectorAll("a.date-link")) {
+          link.classList.toggle("active", link.dataset.date === activeDate);
+        }
+      }
+
+      async function showChart(date) {
+        if (!lastUserId) {
+          alert("Load a user's rows first, then click a date.");
+          return;
+        }
+        const panel = document.getElementById("chartPanel");
+        if (!panel) return;
+
+        // Always replace the panel contents while the request is in flight so
+        // the user sees feedback immediately — the fetch includes a round-
+        // trip to matplotlib, which can take a few hundred ms.
+        const loadingHtml = `<div class="chart-loading">Rendering chart for ${escapeHtml(date)}…</div>`;
+        panel.innerHTML = loadingHtml;
+        syncDateLinkHighlight(date);
+
+        const path = `/api/meals/user/${encodeURIComponent(lastUserId)}/progress?date=${encodeURIComponent(date)}`;
+        try {
+          const r = await fetch(path);
+          if (!r.ok) {
+            let detail;
+            try { detail = (await r.json()).detail; }
+            catch { detail = `HTTP ${r.status}`; }
+            logEntry({ method: "GET", path, status: r.status, responseBody: { detail } });
+            panel.innerHTML = `<div class="chart-err">Chart failed: ${escapeHtml(detail)}</div>`;
+            syncDateLinkHighlight(null);
+            return;
+          }
+          const blob = await r.blob();
+          // Release the previously-shown chart URL so the browser can GC it.
+          if (lastChartUrl) URL.revokeObjectURL(lastChartUrl);
+          lastChartUrl = URL.createObjectURL(blob);
+          lastChartDate = date;
+          logEntry({
+            method: "GET",
+            path,
+            status: r.status,
+            responseBody: { contentType: blob.type || "image/png", bytes: blob.size },
+          });
+          panel.innerHTML = `
+            <div class="chart-head">
+              <span>Daily progress — ${escapeHtml(date)}</span>
+              <span class="spacer"></span>
+              <button class="small" id="chartRefreshBtn" title="Re-render">⟳</button>
+              <button class="small" id="chartCloseBtn" title="Close">✕</button>
+            </div>
+            <img class="chart-img" src="${lastChartUrl}" alt="progress chart ${escapeHtml(date)}" />
+          `;
+          const refreshBtn = document.getElementById("chartRefreshBtn");
+          const closeBtn = document.getElementById("chartCloseBtn");
+          if (refreshBtn) refreshBtn.onclick = () => showChart(date);
+          if (closeBtn) closeBtn.onclick = () => {
+            resetChartPanel();
+            syncDateLinkHighlight(null);
+            panel.innerHTML = `<div class="chart-hint">Click any date in the table below to render that day's progress chart here.</div>`;
+          };
+        } catch (err) {
+          logEntry({ method: "GET", path, status: 0, error: err.message || String(err) });
+          panel.innerHTML = `<div class="chart-err">Chart failed: ${escapeHtml(err.message || err)}</div>`;
+          syncDateLinkHighlight(null);
+        }
+      }
+
+      function findRow(idx) {
+        return lastRenderedRows.find((r) => r.row_index === idx);
+      }
+
+      function startEdit(tr, idx) {
+        const row = findRow(idx);
+        if (!row) return;
+        tr.classList.add("editing");
+        tr.querySelector(".raw-cell").innerHTML = `
+          <div class="raw-edit">
+            <input type="text" data-field="raw_input" value="${escapeHtml(row.raw_input)}" />
+          </div>
+        `;
+        tr.querySelector(".row-actions").innerHTML = `
+          <button class="xs" data-act="save" data-idx="${idx}">Save</button>
+          <button class="xs" data-act="cancel" data-idx="${idx}">Cancel</button>
+        `;
+        const input = tr.querySelector('input[data-field="raw_input"]');
+        input.focus();
+        input.select();
+        input.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); saveEdit(tr, idx); }
+          else if (ev.key === "Escape") { ev.preventDefault(); cancelEdit(tr, idx); }
+        });
+      }
+
+      function cancelEdit(tr, idx) {
+        const row = findRow(idx);
+        if (!row) return;
+        tr.classList.remove("editing");
+        tr.innerHTML = rowInnerHtml(row, true);
+      }
+
+      async function saveEdit(tr, idx) {
+        const input = tr.querySelector('input[data-field="raw_input"]');
+        if (!input) return;
+        const newText = input.value.trim();
+        if (!newText) { alert("raw input cannot be empty"); return; }
+        const row = findRow(idx);
+        if (row && newText === row.raw_input) { cancelEdit(tr, idx); return; }
+
+        tr.classList.remove("editing");
+        tr.classList.add("saving");
+        tr.querySelector(".row-actions").innerHTML = `<span style="font-size:11px;color:var(--muted)">saving…</span>`;
+        try {
+          const data = await apiCall(
+            "PUT",
+            `/api/meals/row/${idx}`,
+            { raw_input: newText }
+          );
+          const fresh = normalizeRow(data.row);
+          const i = lastRenderedRows.findIndex((r) => r.row_index === idx);
+          if (i !== -1) lastRenderedRows[i] = fresh;
+          tr.innerHTML = rowInnerHtml(fresh, true);
+          // If the currently-displayed chart is for the same date this row
+          // belongs to, the underlying scores just changed -> re-render.
+          if (lastChartDate && lastChartDate === fresh.date) {
+            showChart(fresh.date);
+          }
+        } catch (err) {
+          alert(`edit failed: ${err.message}`);
+          if (row) tr.innerHTML = rowInnerHtml(row, true);
+        } finally {
+          tr.classList.remove("saving");
+        }
+      }
+
+      async function deleteRow(tr, idx) {
+        const row = findRow(idx);
+        const label = row
+          ? `${row.date} ${row.time} — "${row.raw_input.length > 60 ? row.raw_input.slice(0, 57) + "…" : row.raw_input}"`
+          : `row ${idx}`;
+        if (!confirm(`Delete this meal?\n\n${label}\n\nThis can't be undone.`)) return;
+
+        tr.classList.add("saving");
+        tr.querySelector(".row-actions").innerHTML = `<span style="font-size:11px;color:var(--muted)">deleting…</span>`;
+        try {
+          await apiCall("DELETE", `/api/meals/row/${idx}`);
+          // row_index is positional — every index after `idx` just shifted
+          // down by one, so the cheapest correct thing is to re-fetch. If we
+          // had a chart open for this row's date, re-render it too so the
+          // numbers stay in sync with the table we're about to show.
+          const chartDateToRefresh =
+            row && lastChartDate && lastChartDate === row.date ? row.date : null;
+          if (lastUserId) {
+            await reloadUserRows(lastUserId);
+          } else {
+            tr.remove();
+          }
+          if (chartDateToRefresh) showChart(chartDateToRefresh);
+        } catch (err) {
+          tr.classList.remove("saving");
+          alert(`delete failed: ${err.message}`);
+          if (row) tr.innerHTML = rowInnerHtml(row, true);
+        }
+      }
+
+      mealEls.addBtn.onclick = () => addMealRow();
+      mealEls.form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const meals = collectMeals();
+        if (!meals.length) {
+          alert("Add at least one meal.");
+          return;
+        }
+        // `meals_per_day` goes on the request so it's persisted on every
+        // row this parse writes. The daily chart reads it straight back
+        // from the CSV — no separate Insights toggle needed.
+        const payload = {
+          date: mealEls.date.value,
+          meals,
+          meals_per_day: formMealsPerDay,
+        };
+        const uid = selectedUserId();
+        if (uid) payload.user_id = uid;
+        try {
+          const data = await apiCall("POST", "/api/meals/parse", payload);
+          renderMealResults(data);
+          // Refresh the dropdown so a freshly-minted user appears, and leave
+          // it selected so the next submission lands on the same user.
+          if (data.user_id) {
+            await refreshUsers(data.user_id);
+          }
+        } catch (err) {
+          mealEls.results.innerHTML = `<h3>Results</h3><div class="err">error: ${escapeHtml(err.message)}</div>`;
+        }
+      });
+      // Canonical chronological order within a day. Any unknown time slot
+      // sorts to the end so it's still visible but doesn't pollute the
+      // ordering of known ones.
+      const SLOT_ORDER = { morning: 0, afternoon: 1, night: 2 };
+
+      function sortHistoryRows(rows) {
+        // Newest date first (present -> past). Within the same date we keep
+        // morning -> afternoon -> night so a single day still reads top-to-
+        // bottom in the order the meals were eaten.
+        rows.sort((a, b) => {
+          if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+          return (SLOT_ORDER[a.time] ?? 99) - (SLOT_ORDER[b.time] ?? 99);
+        });
+        return rows;
+      }
+
+      // Shared by the "Load my rows" button and post-delete reloads. We have
+      // to re-fetch after every delete because row_index is positional and
+      // any cached indices past the deleted row are now stale.
+      async function reloadUserRows(uid) {
+        try {
+          const data = await apiCall("GET", `/api/meals/user/${encodeURIComponent(uid)}`);
+          // The API returns rows in CSV (insertion) order. For the history
+          // view the user wants most-recent-first — we sort here so the
+          // server contract stays untouched.
+          if (Array.isArray(data.rows)) sortHistoryRows(data.rows);
+          renderMealResults(
+            data,
+            `History — user <code>${escapeHtml(data.user_id)}</code> · ${data.count} row(s) on file · <span style="color:var(--muted);font-size:11px">newest first · click Edit to re-score or Delete to remove</span>`,
+            { editable: true }
+          );
+        } catch (err) {
+          mealEls.results.innerHTML = `<h3>Results</h3><div class="err">error: ${escapeHtml(err.message)}</div>`;
+        }
+      }
+      mealEls.loadUserBtn.onclick = async () => {
+        const uid = selectedUserId();
+        if (!uid) {
+          alert("Pick an existing user first, or submit a meal to create one.");
+          return;
+        }
+        await reloadUserRows(uid);
+      };
+      mealEls.downloadBtn.onclick = () => {
+        window.open("/api/meals/csv", "_blank");
+      };
+
+      // --- Top-level view tabs (Dashboard | Quick add | Raw log) -------
+      // Exactly one of the three row-3 elements is un-hidden at a time.
+      // Quick add is its own top-level view (not a sub-pane of the
+      // dashboard) so its centered single-column layout doesn't have
+      // to fight the dashboard's two-column grid.
+      const topTabs = document.getElementById("topTabs");
+      const viewMain = document.querySelector("main");
+      const viewLog = document.getElementById("viewLog");
+      const viewQuick = document.getElementById("viewQuick");
+      function switchView(name) {
+        for (const btn of topTabs.querySelectorAll(".tab")) {
+          btn.classList.toggle("active", btn.dataset.view === name);
+        }
+        viewMain.hidden = name !== "dashboard";
+        viewLog.hidden = name !== "log";
+        viewQuick.hidden = name !== "quick";
+        // Re-sync the Quick add view every time it's shown so any new
+        // user added on the dashboard since last visit shows up in the
+        // picker. Cheap (cached /users list).
+        if (name === "quick") {
+          syncQuickFromDashboard();
+          refreshQuickNotifications();
+          // Revalidate the slot in case a row was added/edited/deleted
+          // from another tab while we were away.
+          quickRowsCache.delete(quickEls.userSelect.value);
+          syncQuickExistingRow();
+        }
+      }
+      topTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest(".tab");
+        if (btn) switchView(btn.dataset.view);
+      });
+
+      // ================================================================
+      // Quick add tab — single-meal, numbered-question entry flow.
+      //
+      // All state here is local; the only shared piece with the
+      // dashboard is the user list (so picking an account in Quick add
+      // keeps the dashboard on the same account, and vice versa).
+      // ================================================================
+      const quickEls = {
+        userSelect:    document.getElementById("quickUserSelect"),
+        refreshBtn:    document.getElementById("quickRefreshUsersBtn"),
+        userReadout:   document.getElementById("quickUserReadout"),
+        date:          document.getElementById("quickDate"),
+        planSeg:       document.getElementById("quickPlanSeg"),
+        timeCards:     document.getElementById("quickTimeCards"),
+        food:          document.getElementById("quickFood"),
+        counter:       document.getElementById("quickFoodCounter"),
+        submit:        document.getElementById("quickSubmitBtn"),
+        result:        document.getElementById("quickResult"),
+        hint:          document.getElementById("quickHint"),
+        foodHint:      document.getElementById("quickFoodHint"),
+        slotPill:      document.getElementById("quickSlotPill"),
+        editBtn:       document.getElementById("quickEditBtn"),
+        cancelBtn:     document.getElementById("quickCancelBtn"),
+        notifBody:     document.getElementById("qnBody"),
+        notifSub:      document.getElementById("qnSub"),
+      };
+
+      // Local state the submit handler reads.
+      let quickSelectedTime = "morning";
+      let quickMealsPerDay = 3;
+      // Existing-entry state for the currently selected slot.
+      //   quickExistingRow  — the meals.csv row object (with row_index) that
+      //     matches {user_id, date, time}, or null if the slot is empty.
+      //   quickEditMode     — true only when the user has pressed Edit on a
+      //     filled slot and is actively typing a replacement. Toggling this
+      //     flips the primary button between "Log this meal" / "Edit this
+      //     entry" / "Save changes".
+      //   quickRowsCache    — per-user rows cache keyed by uid. Lets the UI
+      //     respond instantly when the user toggles date/time cards without
+      //     re-fetching. Invalidated on successful POST/PUT.
+      let quickExistingRow = null;
+      let quickEditMode = false;
+      const quickRowsCache = new Map();
+
+      // Option-list renderer shared between the dashboard and Quick add
+      // user dropdowns so both always show the same entries. We can't
+      // simply clone the dashboard <select>'s innerHTML because the
+      // dashboard's list is refreshed independently — safer to build
+      // the options from the same `/api/meals/users` response used by
+      // `refreshUsers`.
+      function buildUserOptions(users) {
+        const opts = [
+          `<option value="${NEW_USER_VALUE}">+ new user (auto-generate UUID)</option>`,
+        ];
+        for (const u of users) {
+          const short = String(u.user_id).slice(0, 8);
+          const label = `${short}… · ${u.row_count} row${u.row_count === 1 ? "" : "s"} · last ${u.last_date || "—"}`;
+          opts.push(`<option value="${escapeHtml(u.user_id)}">${escapeHtml(label)}</option>`);
+        }
+        return opts.join("");
+      }
+
+      // Mirror the dashboard's current dropdown contents + selection
+      // into the Quick add dropdown. Called on view-show and after any
+      // refresh so the "login" picker never lags behind reality.
+      function syncQuickFromDashboard() {
+        // The dashboard <select>'s innerHTML is already up to date; reuse.
+        const prevUid = quickEls.userSelect.value;
+        quickEls.userSelect.innerHTML = mealEls.userSelect.innerHTML;
+        const preferred = mealEls.userSelect.value || NEW_USER_VALUE;
+        if ([...quickEls.userSelect.options].some((o) => o.value === preferred)) {
+          quickEls.userSelect.value = preferred;
+        }
+        updateQuickUserReadout();
+        // If the user changed under us, drop the cached rows and
+        // re-evaluate the slot.
+        if (prevUid !== quickEls.userSelect.value) {
+          syncQuickExistingRow();
+        }
+      }
+
+      function updateQuickUserReadout() {
+        const v = quickEls.userSelect.value;
+        if (v === NEW_USER_VALUE || !v) {
+          quickEls.userReadout.textContent = "(a new UUID will be generated on submit)";
+          quickEls.userReadout.classList.remove("active");
+        } else {
+          quickEls.userReadout.textContent = `user_id: ${v}`;
+          quickEls.userReadout.classList.add("active");
+        }
+        refreshQuickSubmitState();
+      }
+
+      // When the user picks an account in Quick add, keep the dashboard
+      // dropdown on the same user so switching back to the Meals tab
+      // doesn't look out of sync.
+      quickEls.userSelect.addEventListener("change", () => {
+        const v = quickEls.userSelect.value;
+        if ([...mealEls.userSelect.options].some((o) => o.value === v)) {
+          mealEls.userSelect.value = v;
+          updateUserReadout();
+          syncInsightsUser();
+        }
+        updateQuickUserReadout();
+        refreshQuickNotifications();
+        syncQuickExistingRow();
+      });
+
+      quickEls.refreshBtn.onclick = async () => {
+        await refreshUsers(mealEls.userSelect.value);
+        syncQuickFromDashboard();
+        refreshQuickNotifications();
+        // User list may have gained/lost the current uid; re-evaluate slot.
+        quickRowsCache.delete(quickEls.userSelect.value);
+        syncQuickExistingRow();
+      };
+
+      // Plan segment — same behaviour as the dashboard form's segment,
+      // but writes to `quickMealsPerDay` (independent state). Extracted
+      // into a helper so other flows (e.g. clicking an under-logged day
+      // in the notifier) can programmatically sync the UI to match a
+      // row's stored `meals_per_day`.
+      function setQuickPlan(mpd, { silent = false } = {}) {
+        const n = Number(mpd);
+        if (!Number.isFinite(n) || n <= 0) return false;
+        // If the picker doesn't have a button for this plan (e.g. a
+        // legacy `meals_per_day=4` somehow snuck into the CSV), don't
+        // silently pretend the UI updated — bail so the caller can
+        // decide what to do.
+        const target = quickEls.planSeg.querySelector(`button[data-mpd="${n}"]`);
+        if (!target) return false;
+        if (n === quickMealsPerDay && !silent) return true;
+        quickMealsPerDay = n;
+        for (const b of quickEls.planSeg.querySelectorAll("button[data-mpd]")) {
+          const on = Number(b.dataset.mpd) === n;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        }
+        return true;
+      }
+      quickEls.planSeg.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-mpd]");
+        if (!btn) return;
+        setQuickPlan(Number(btn.dataset.mpd));
+      });
+
+      // Time-of-day cards — radio semantics with ARIA so screen readers
+      // announce the state correctly even though we're styling <button>s.
+      quickEls.timeCards.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-time]");
+        if (!btn) return;
+        quickSelectedTime = btn.dataset.time;
+        for (const b of quickEls.timeCards.querySelectorAll("button[data-time]")) {
+          const on = b === btn;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-checked", on ? "true" : "false");
+        }
+        // Slot just changed — re-check whether that (user, date, time)
+        // combination already has a row and lock/unlock the field.
+        syncQuickExistingRow();
+      });
+
+      // Char counter — flips red past the soft cap. `maxlength` already
+      // hard-limits input, but the visual feedback keeps the UI honest
+      // if someone pastes a 500-char blob and only the first 200
+      // survive.
+      function updateFoodCounter() {
+        const n = quickEls.food.value.length;
+        quickEls.counter.textContent = `${n}/200`;
+        quickEls.counter.classList.toggle("over", n >= 200);
+        refreshQuickSubmitState();
+      }
+      quickEls.food.addEventListener("input", updateFoodCounter);
+
+      // Submit is disabled until the user has typed something AND
+      // picked a date. Picking an account is optional — submitting
+      // with "+ new user" mints a UUID server-side.
+      //
+      // In edit mode the "something's typed" rule still applies (you
+      // can't save an empty edit), but in the view-only / locked state
+      // the button is disabled explicitly by applyQuickSlotUI() regardless
+      // of the textarea's contents.
+      function refreshQuickSubmitState() {
+        if (quickExistingRow && !quickEditMode) {
+          // Locked state — the button is re-purposed as "Edit this entry"
+          // and is always clickable when a row exists.
+          quickEls.submit.disabled = false;
+          return;
+        }
+        const hasFood = quickEls.food.value.trim().length > 0;
+        const hasDate = !!quickEls.date.value;
+        quickEls.submit.disabled = !(hasFood && hasDate);
+      }
+      quickEls.date.addEventListener("input", () => {
+        refreshQuickSubmitState();
+        syncQuickExistingRow();
+      });
+
+      // Render the scored row returned by /meals/parse in a friendly
+      // card. One meal in, one card out — we don't try to replicate the
+      // dashboard's table. Includes a "Log another" button that just
+      // clears the textarea so a second meal can be logged without
+      // re-picking the user/date/time.
+      function renderQuickResult(response) {
+        const row = (response.rows && response.rows[0]) || null;
+        if (!row) {
+          quickEls.result.innerHTML = `<div class="quick-error">Server accepted the request but returned no scored row.</div>`;
+          return;
+        }
+        const foods = Array.isArray(row.foods_detected)
+          ? row.foods_detected
+          : String(row.foods_detected || "").split("|").filter(Boolean);
+
+        const dom = String(row.dominant_category || "").toLowerCase();
+        const scoreKey = {
+          protein: "protein_score",
+          carbs: "carb_score",
+          vegetables: "vegetable_score",
+          fats: "fat_score",
+        };
+        const tiles = [
+          ["Protein",    "protein_score",    "protein"],
+          ["Carbs",      "carb_score",       "carbs"],
+          ["Vegetables", "vegetable_score",  "vegetables"],
+          ["Fats",       "fat_score",        "fats"],
+        ].map(([label, key, domKey]) => {
+          const isDom = dom === domKey;
+          return `
+            <div class="score-tile${isDom ? " dominant" : ""}">
+              <span class="label">${label}</span>
+              <span class="value">${row[key] ?? "—"}</span>
+            </div>`;
+        }).join("");
+
+        const chipsHtml = foods.length
+          ? `<div class="res-chips">${foods.map((f) => `<span class="chip">${escapeHtml(f)}</span>`).join("")}</div>`
+          : "";
+
+        const assumptions = (row.assumptions || "").trim();
+        const assumptionsHtml = assumptions
+          ? `<div class="res-assumptions">Assumptions: ${escapeHtml(assumptions)}</div>`
+          : "";
+
+        quickEls.result.innerHTML = `
+          <div class="quick-result">
+            <div class="ok-banner"><span class="dot"></span> Logged — scored and saved to <code>meals.csv</code>.</div>
+            <div class="res-raw">“${escapeHtml(row.raw_input || "")}”</div>
+            ${chipsHtml}
+            <div class="res-scores">${tiles}</div>
+            <div class="res-dom">Dominant category: <code>${escapeHtml(row.dominant_category || "—")}</code> · ${escapeHtml(row.date)} · ${escapeHtml(row.time)}</div>
+            ${assumptionsHtml}
+            <div class="res-actions">
+              <button type="button" class="small" id="quickLogAnotherBtn">Log another</button>
+            </div>
+          </div>`;
+        document.getElementById("quickLogAnotherBtn").onclick = () => {
+          quickEls.food.value = "";
+          updateFoodCounter();
+          quickEls.result.innerHTML = "";
+          quickEls.food.focus();
+        };
+      }
+
+      // --- Existing-entry lookup + edit-mode plumbing -----------------
+      //
+      // Three states, driven by (quickExistingRow, quickEditMode):
+      //
+      //   A. existing=null, edit=false   ("new entry")
+      //      Textarea editable, pill hidden, primary="Log this meal".
+      //      Submit => POST /api/meals/parse.
+      //
+      //   B. existing=row,  edit=false   ("locked / already logged")
+      //      Textarea readonly with row.raw_input preloaded, pill="Locked",
+      //      Edit button visible, primary="Edit this entry".
+      //      Clicking primary or Edit flips to state C.
+      //
+      //   C. existing=row,  edit=true    ("editing")
+      //      Textarea editable, pill="Editing", Cancel button visible,
+      //      primary="Save changes". Submit => PUT /api/meals/row/{idx}.
+
+      // Cache each user's rows for the lifetime of the page so flipping
+      // between time cards doesn't fire a network call every time. We
+      // invalidate the entry after any mutation (POST/PUT) for that user.
+      async function getUserRowsCached(uid) {
+        if (!uid || uid === NEW_USER_VALUE) return [];
+        if (quickRowsCache.has(uid)) return quickRowsCache.get(uid);
+        try {
+          const data = await apiCall(
+            "GET",
+            `/api/meals/user/${encodeURIComponent(uid)}`
+          );
+          const rows = Array.isArray(data.rows) ? data.rows : [];
+          quickRowsCache.set(uid, rows);
+          return rows;
+        } catch (err) {
+          return [];
+        }
+      }
+
+      // Find the row for the currently-selected (user, date, time) and
+      // refresh the Q2 UI. Called whenever any of those three change.
+      //
+      // We intentionally clear `quickEditMode` on every sync: changing
+      // the context out from under an in-progress edit would be
+      // confusing, and cancelling + re-entering edit mode is cheap.
+      async function syncQuickExistingRow() {
+        const uid = quickEls.userSelect.value;
+        const date = quickEls.date.value;
+        const time = quickSelectedTime;
+
+        quickEditMode = false;
+
+        if (!uid || uid === NEW_USER_VALUE || !date) {
+          quickExistingRow = null;
+          applyQuickSlotUI();
+          return;
+        }
+
+        const rows = await getUserRowsCached(uid);
+        const match = rows.find(
+          (r) => r && r.date === date && r.time === time
+        );
+        quickExistingRow = match || null;
+        applyQuickSlotUI();
+      }
+
+      // Render the textarea / pill / button layout from the current
+      // (quickExistingRow, quickEditMode) pair. Pure UI projection —
+      // no network calls.
+      function applyQuickSlotUI() {
+        const food = quickEls.food;
+        const pill = quickEls.slotPill;
+        const editBtn = quickEls.editBtn;
+        const cancelBtn = quickEls.cancelBtn;
+        const submit = quickEls.submit;
+        const hint = quickEls.foodHint;
+
+        if (!quickExistingRow) {
+          // State A — blank slot, normal log flow.
+          //
+          // Clear the textarea on every entry into state A so stale text
+          // from a previously-locked slot (or a different slot the user
+          // had just been typing in) doesn't bleed across time / date /
+          // user switches. applyQuickSlotUI() is only invoked on context
+          // changes and on post-mutation re-syncs, so this never wipes
+          // text the user is actively editing — edit/cancel paths go to
+          // states B and C, never here.
+          food.value = "";
+          updateFoodCounter();
+          food.readOnly = false;
+          pill.hidden = true;
+          pill.textContent = "";
+          pill.classList.remove("locked", "editing");
+          editBtn.hidden = true;
+          cancelBtn.hidden = true;
+          submit.textContent = "Log this meal";
+          hint.textContent = "Type in your meal (natural language works best)";
+          refreshQuickSubmitState();
+          return;
+        }
+
+        if (!quickEditMode) {
+          // State B — slot already has a row, view-only.
+          food.value = quickExistingRow.raw_input || "";
+          updateFoodCounter();
+          food.readOnly = true;
+          pill.hidden = false;
+          pill.textContent = "Locked";
+          pill.classList.add("locked");
+          pill.classList.remove("editing");
+          editBtn.hidden = false;
+          cancelBtn.hidden = true;
+          submit.textContent = "Edit this entry";
+          hint.textContent =
+            "This slot already has an entry — click Edit to modify it.";
+          refreshQuickSubmitState();
+          return;
+        }
+
+        // State C — editing the existing row.
+        food.readOnly = false;
+        pill.hidden = false;
+        pill.textContent = "Editing";
+        pill.classList.add("editing");
+        pill.classList.remove("locked");
+        editBtn.hidden = true;
+        cancelBtn.hidden = false;
+        submit.textContent = "Save changes";
+        hint.textContent =
+          "Editing the existing entry — saving will re-score it through the agent.";
+        refreshQuickSubmitState();
+        // Focus the textarea so the user can start typing immediately.
+        food.focus();
+        // Cursor at end.
+        const len = food.value.length;
+        food.setSelectionRange(len, len);
+      }
+
+      // Edit button — enter state C (from B).
+      quickEls.editBtn.addEventListener("click", () => {
+        if (!quickExistingRow) return;
+        quickEditMode = true;
+        applyQuickSlotUI();
+      });
+
+      // Cancel button — drop state-C edits and return to state B with
+      // the original raw_input restored.
+      quickEls.cancelBtn.addEventListener("click", () => {
+        if (!quickExistingRow) return;
+        quickEditMode = false;
+        applyQuickSlotUI();
+      });
+
+      // --- Under-logged-days notifier --------------------------------
+      //
+      // Fetches the selected user's full meals.csv rows and flags any
+      // date in the last 30 calendar days whose row count is lower than
+      // the `meals_per_day` plan stored on those rows. Days with zero
+      // entries are intentionally ignored — we only warn about days the
+      // user started logging but didn't finish. Days earlier than the
+      // user's first logged row are also skipped so a brand-new account
+      // isn't scolded for 30 days of history it never had.
+      function formatQuickDate(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+        if (!m) return iso;
+        const d = new Date(+m[1], +m[2] - 1, +m[3]);
+        const wd = d.toLocaleDateString(undefined, { weekday: "short" });
+        const md = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        return `${wd}, ${md}`;
+      }
+
+      async function refreshQuickNotifications() {
+        const uid = quickEls.userSelect.value;
+        const body = quickEls.notifBody;
+        const sub = quickEls.notifSub;
+        if (!uid || uid === NEW_USER_VALUE) {
+          body.innerHTML = `<div class="qn-empty">Pick an account above to see under-logged days.</div>`;
+          sub.textContent = "";
+          return;
+        }
+
+        body.innerHTML = `<div class="qn-empty">Checking the last 30 days…</div>`;
+        sub.textContent = "";
+
+        try {
+          const data = await apiCall(
+            "GET",
+            `/api/meals/user/${encodeURIComponent(uid)}`
+          );
+          const rows = Array.isArray(data.rows) ? data.rows : [];
+
+          // Local midnight today, and the inclusive lower bound 29 days
+          // earlier. Using local time (not UTC) so "today" matches what
+          // the user sees in the date picker.
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const windowStart = new Date(today);
+          windowStart.setDate(windowStart.getDate() - 29);
+
+          // Group by date, keeping the max `meals_per_day` seen on rows
+          // for that date. (All rows for one date should agree, but max
+          // is a safe fallback if the user changed plans mid-day.)
+          const byDate = new Map();
+          let earliest = null;
+          for (const r of rows) {
+            const d = String(r.date || "");
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+            if (!m) continue;
+            const dt = new Date(+m[1], +m[2] - 1, +m[3]);
+            if (!earliest || dt < earliest) earliest = dt;
+            if (dt < windowStart || dt > today) continue;
+            const plan = Number(r.meals_per_day) || 0;
+            const prev = byDate.get(d) || { count: 0, plan: 0 };
+            prev.count += 1;
+            if (plan > prev.plan) prev.plan = plan;
+            byDate.set(d, prev);
+          }
+
+          // Flag only the days with plan>0 AND count<plan.
+          const flagged = [...byDate.entries()]
+            .filter(([_, e]) => e.plan > 0 && e.count < e.plan)
+            .sort((a, b) => (a[0] < b[0] ? 1 : -1));
+
+          const loggedDays = byDate.size;
+          if (loggedDays === 0) {
+            body.innerHTML = `<div class="qn-empty">No meals logged in the last 30 days for this account.</div>`;
+            sub.textContent = "0 days logged";
+            return;
+          }
+
+          if (flagged.length === 0) {
+            body.innerHTML = `<div class="qn-empty qn-ok">All caught up — every logged day in the last 30 hit its plan.</div>`;
+            sub.textContent = `${loggedDays} day${loggedDays === 1 ? "" : "s"} logged`;
+            return;
+          }
+
+          sub.textContent =
+            `${flagged.length} under-logged · ${loggedDays} day${loggedDays === 1 ? "" : "s"} logged`;
+          body.innerHTML = flagged
+            .map(([d, e]) => {
+              const missing = e.plan - e.count;
+              // Each item doubles as a jump-to-date button: clicking it
+              // loads the date into the "When was this?" field and syncs
+              // the meals-per-day segmented picker to match that day's
+              // stored plan. role/tabindex let keyboard users activate
+              // items with Enter / Space.
+              return `
+                <div class="qn-item" role="button" tabindex="0"
+                     data-date="${escapeHtml(d)}" data-plan="${e.plan}"
+                     title="Load ${escapeHtml(d)} into the form">
+                  <div class="qn-date">${escapeHtml(formatQuickDate(d))}</div>
+                  <div class="qn-meta">
+                    <span class="qn-count">${e.count}/${e.plan}</span>
+                    <span class="qn-missing">${missing} missing</span>
+                  </div>
+                </div>`;
+            })
+            .join("");
+        } catch (err) {
+          body.innerHTML = `<div class="quick-error">Couldn't load notifications: ${escapeHtml(err.message || String(err))}</div>`;
+          sub.textContent = "";
+        }
+      }
+
+      // Clicking an under-logged day jumps the form to that date AND
+      // flips the meals-per-day picker to match the plan stored on the
+      // existing rows for that day. A single-day-of-meals.csv always
+      // agrees on meals_per_day (the parser stamps it on every row), so
+      // the value carried in `data-plan` is authoritative.
+      //
+      // After syncing the form state we also call syncQuickExistingRow()
+      // — changing the date programmatically doesn't fire the "input"
+      // event, and we want the Locked/Edit affordances to reflect the
+      // jumped-to slot.
+      function handleNotifClick(el) {
+        if (!el) return;
+        const date = el.dataset.date;
+        const plan = Number(el.dataset.plan);
+        if (!date) return;
+        quickEls.date.value = date;
+        if (Number.isFinite(plan) && plan > 0) {
+          setQuickPlan(plan);
+        }
+        refreshQuickSubmitState();
+        syncQuickExistingRow();
+        // Nudge the date field into view so the user can see that the
+        // click actually landed on the form above the notifier.
+        quickEls.date.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      quickEls.notifBody.addEventListener("click", (e) => {
+        const item = e.target.closest(".qn-item");
+        if (item) handleNotifClick(item);
+      });
+      quickEls.notifBody.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const item = e.target.closest(".qn-item");
+        if (!item) return;
+        e.preventDefault();
+        handleNotifClick(item);
+      });
+
+      // Unified submit click handler. Dispatches based on the current
+      // slot state:
+      //   - existing row, not editing  -> flip into edit mode (no network).
+      //   - existing row, editing      -> PUT /api/meals/row/{index}.
+      //   - no existing row            -> POST /api/meals/parse.
+      quickEls.submit.addEventListener("click", async () => {
+        // Case 1: filled slot, not editing — the primary button is a
+        // "Edit this entry" affordance. Just swap into state C.
+        if (quickExistingRow && !quickEditMode) {
+          quickEditMode = true;
+          applyQuickSlotUI();
+          return;
+        }
+
+        const food = quickEls.food.value.trim();
+        if (!food || quickEls.submit.disabled) return;
+
+        const uid = quickEls.userSelect.value;
+        const prevLabel = quickEls.submit.textContent;
+        quickEls.submit.disabled = true;
+        quickEls.result.innerHTML = "";
+
+        // Case 2: editing an existing row — PUT its new raw_input. The
+        // backend preserves user_id / date / time / plan and re-scores.
+        if (quickExistingRow && quickEditMode) {
+          quickEls.submit.textContent = "Saving…";
+          const idx = quickExistingRow.row_index;
+          try {
+            const data = await apiCall(
+              "PUT",
+              `/api/meals/row/${encodeURIComponent(idx)}`,
+              { raw_input: food }
+            );
+            // Shape the PUT response into the same envelope
+            // renderQuickResult() expects so the nutrition card shows
+            // up the same way it does after a fresh log.
+            const updatedRow = data.row || null;
+            if (updatedRow) {
+              renderQuickResult({ rows: [updatedRow], user_id: uid });
+              quickExistingRow = updatedRow;
+            }
+            // Invalidate the cache so the next slot-sync sees the new
+            // raw_input, and refresh the notifier (count unchanged but
+            // plan may have been normalised).
+            quickRowsCache.delete(uid);
+            refreshQuickNotifications();
+            quickEditMode = false;
+            applyQuickSlotUI();
+          } catch (err) {
+            quickEls.result.innerHTML = `<div class="quick-error">Couldn't save changes: ${escapeHtml(err.message || String(err))}</div>`;
+            quickEls.submit.textContent = prevLabel;
+            refreshQuickSubmitState();
+          }
+          return;
+        }
+
+        // Case 3: no existing row — standard log flow (POST).
+        quickEls.submit.textContent = "Logging…";
+        const payload = {
+          date: quickEls.date.value,
+          meals: [{ time: quickSelectedTime, food }],
+          meals_per_day: quickMealsPerDay,
+        };
+        if (uid && uid !== NEW_USER_VALUE) payload.user_id = uid;
+
+        try {
+          const data = await apiCall("POST", "/api/meals/parse", payload);
+          renderQuickResult(data);
+          // If a brand-new user was minted, refresh both dropdowns and
+          // pin them to the new UUID so a follow-up "Log another"
+          // continues under the same account.
+          if (data.user_id && data.user_id !== uid) {
+            await refreshUsers(data.user_id);
+            syncQuickFromDashboard();
+          }
+          // Newly-logged row may flip today's under-logged status and
+          // also means this slot is now "filled" — drop the cache and
+          // re-sync so the textarea locks to the new row immediately.
+          quickRowsCache.delete(data.user_id || uid);
+          refreshQuickNotifications();
+          await syncQuickExistingRow();
+        } catch (err) {
+          quickEls.result.innerHTML = `<div class="quick-error">Couldn't log that meal: ${escapeHtml(err.message || String(err))}</div>`;
+        } finally {
+          // syncQuickExistingRow() already restores the button label via
+          // applyQuickSlotUI(); this is the safety net if we bailed out
+          // before that path ran (e.g. fetch error above).
+          if (quickEls.submit.textContent === "Logging…") {
+            quickEls.submit.textContent = prevLabel;
+          }
+          refreshQuickSubmitState();
+        }
+      });
+
+      // Keyboard nicety: Cmd/Ctrl+Enter submits from the textarea.
+      quickEls.food.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !quickEls.submit.disabled) {
+          e.preventDefault();
+          quickEls.submit.click();
+        }
+      });
+
+      // --- Insights tab ------------------------------------------------
+      const insightsEls = {
+        userReadout:     document.getElementById("insightsUserReadout"),
+        suggestionPanel: document.getElementById("suggestionInsightsPanel"),
+        dailyPanel:      document.getElementById("dailyInsightsPanel"),
+        weeklyPanel:     document.getElementById("weeklyInsightsPanel"),
+      };
+
+      // Blob URLs for the two Insights charts. Kept separate from the
+      // Meals-tab chart URL so switching tabs or re-rendering one chart
+      // doesn't disturb the other.
+      let dailyInsightsUrl = null;
+      let weeklyInsightsUrl = null;
+
+      function syncInsightsUser() {
+        const uid = selectedUserId();
+        if (uid) {
+          insightsEls.userReadout.textContent = uid;
+          insightsEls.userReadout.classList.remove("missing");
+        } else {
+          insightsEls.userReadout.textContent =
+            "(pick a user on the Data tab)";
+          insightsEls.userReadout.classList.add("missing");
+        }
+      }
+      mealEls.userSelect.addEventListener("change", syncInsightsUser);
+
+      // Local-timezone YYYY-MM-DD. Using new Date().toISOString() would pin
+      // us to UTC which is wrong for a user in any non-UTC timezone after
+      // dinner — it would render "tomorrow" as today.
+      function todayLocal() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      }
+
+      // Yesterday in local time, same YYYY-MM-DD shape as `todayLocal()`.
+      // Used by the Insights "Generate suggestion" panel, which scores the
+      // 7 days BEFORE today (today itself is excluded so the table reflects
+      // completed days only — today's bars already live in "Today's
+      // progress" below).
+      function yesterdayLocal() {
+        const d = new Date();
+        d.setDate(d.getDate() - 1);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+      }
+
+      // Generic "fetch a chart PNG into a panel" helper. Both Insights
+      // buttons flow through here; the only difference is the upstream URL
+      // and the heading text shown above the rendered image.
+      async function renderChartInto(panel, path, heading) {
+        const uid = selectedUserId();
+        if (!uid) {
+          panel.innerHTML = `<div class="chart-err">Pick an existing user on the Data tab first — the Insights charts are per-user.</div>`;
+          return { blobUrl: null };
+        }
+
+        panel.innerHTML = `<div class="chart-loading">Rendering ${escapeHtml(heading.toLowerCase())}…</div>`;
+        try {
+          const r = await fetch(path);
+          if (!r.ok) {
+            let detail;
+            try { detail = (await r.json()).detail; }
+            catch { detail = `HTTP ${r.status}`; }
+            logEntry({ method: "GET", path, status: r.status, responseBody: { detail } });
+            panel.innerHTML = `<div class="chart-err">Chart failed: ${escapeHtml(detail)}</div>`;
+            return { blobUrl: null };
+          }
+          const blob = await r.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          logEntry({
+            method: "GET",
+            path,
+            status: r.status,
+            responseBody: { contentType: blob.type || "image/png", bytes: blob.size },
+          });
+          panel.innerHTML = `
+            <div class="chart-head">
+              <span>${escapeHtml(heading)}</span>
+              <span class="spacer"></span>
+              <button class="small" data-act="refresh" title="Re-render">⟳</button>
+              <button class="small" data-act="close" title="Close">✕</button>
+            </div>
+            <img class="chart-img" src="${blobUrl}" alt="${escapeHtml(heading)}" />
+          `;
+          return { blobUrl };
+        } catch (err) {
+          logEntry({ method: "GET", path, status: 0, error: err.message || String(err) });
+          panel.innerHTML = `<div class="chart-err">Chart failed: ${escapeHtml(err.message || err)}</div>`;
+          return { blobUrl: null };
+        }
+      }
+
+      async function renderDailyInsights() {
+        const uid = selectedUserId();
+        if (!uid) { syncInsightsUser(); }
+        const today = todayLocal();
+        // `meals_per_day` is a property of each stored meal now, so the URL
+        // stays minimal — the server reads the plan off the CSV rows
+        // directly. Users pick their plan in the Meals-tab form when they
+        // log the meal, not here.
+        const path =
+          `/api/meals/user/${encodeURIComponent(uid)}/progress` +
+          `?date=${encodeURIComponent(today)}`;
+        const { blobUrl } = await renderChartInto(
+          insightsEls.dailyPanel, path, `Today's progress — ${today}`
+        );
+        if (dailyInsightsUrl) URL.revokeObjectURL(dailyInsightsUrl);
+        dailyInsightsUrl = blobUrl;
+      }
+
+      // Nutrient columns for the suggestion table. Order matches the
+       // daily chart (Protein / Carbs / Vegetables / Fats) so the two
+       // views line up visually when the user scrolls between them.
+      const SUGGESTION_COLS = [
+        { key: "protein",    label: "Protein" },
+        { key: "carbs",      label: "Carbs" },
+        { key: "vegetables", label: "Veg" },
+        { key: "fats",       label: "Fats" },
+      ];
+
+      // Classify a score against its target into one of four tint buckets.
+      // Empty-day zeros get their own "none" bucket so they visually read
+      // as "no data" instead of "scored zero".
+      function scoreBucket(value, target, mealCount) {
+        if (!mealCount) return "s-none";
+        if (value >= target) return "s-high";
+        if (value >= target * 0.5) return "s-mid";
+        return "s-low";
+      }
+
+      // "Mon 04-15"-style short label for each row. Using UTC parsing on
+      // the ISO date keeps the weekday stable regardless of the browser's
+      // local timezone (the date string is already in the server's day).
+      function formatSuggestionDay(iso) {
+        const [y, m, d] = iso.split("-").map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        const wk = dt.toLocaleDateString(undefined, {
+          weekday: "short", timeZone: "UTC",
+        });
+        return { weekday: wk, date: `${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` };
+      }
+
+      // Build the per-day score table markup from a /weekly/scores payload.
+      // Kept as a pure string-returning helper so whatever panel hosts the
+      // table (currently the 7-day average panel) can just append it to
+      // existing content without caring about the table internals.
+      function renderScoresTableHtml(data, endDate) {
+        const dates    = data.dates || [];
+        const perDay   = data.per_day || {};
+        const counts   = data.meal_counts || {};
+        const targets  = data.targets || {};
+        // Newest -> oldest so the most recent completed day is on top,
+        // matching the history table on the Meals side.
+        const orderedDates = dates.slice().reverse();
+
+        const headerCells = SUGGESTION_COLS.map(
+          (c) => `<th title="target ${targets[c.key] ?? "—"}">${escapeHtml(c.label)}</th>`
+        ).join("");
+
+        const bodyRows = orderedDates.map((d) => {
+          const { weekday, date } = formatSuggestionDay(d);
+          const meals = counts[d] || 0;
+          const cells = SUGGESTION_COLS.map((c) => {
+            const v = perDay[d]?.[c.key] ?? 0;
+            const tgt = targets[c.key] ?? 0;
+            const cls = scoreBucket(v, tgt, meals);
+            const display = meals ? v.toFixed(1) : "—";
+            return `<td class="score ${cls}" title="${escapeHtml(c.label)} ${display}${tgt ? " / " + tgt : ""}">${display}</td>`;
+          }).join("");
+          return `
+            <tr>
+              <td class="day">
+                <span class="weekday">${escapeHtml(weekday)}</span><span class="date">${escapeHtml(date)}</span>
+              </td>
+              ${cells}
+              <td class="meals">${meals || "—"}</td>
+            </tr>`;
+        }).join("");
+
+        const targetRowCells = SUGGESTION_COLS.map(
+          (c) => `<td class="target-row">${escapeHtml(String(targets[c.key] ?? "—"))}</td>`
+        ).join("");
+
+        const windowStart = dates[0] || "?";
+        return `
+          <div class="scores-sub-head">
+            Per-day breakdown — ${escapeHtml(windowStart)} → ${escapeHtml(endDate)} (today excluded)
+          </div>
+          <table class="suggestion">
+            <thead>
+              <tr>
+                <th style="text-align:left">Day</th>
+                ${headerCells}
+                <th>Meals</th>
+              </tr>
+            </thead>
+            <tbody>${bodyRows}</tbody>
+            <tfoot>
+              <tr>
+                <td style="text-align:left">Target</td>
+                ${targetRowCells}
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+          <div style="margin-top:6px;font-size:11px;color:var(--muted)">
+            Each cell is that day's mean per-meal score (0–10), same calculation as the daily progress chart.
+            Days with no logged meals show &mdash;.
+            Totals across the window: ${data.meal_count || 0} meal(s) across ${data.days_with_meals || 0}/7 days.
+          </div>`;
+      }
+
+      async function renderSuggestionInsights() {
+        const uid = selectedUserId();
+        const panel = insightsEls.suggestionPanel;
+        if (!uid) {
+          panel.innerHTML = `<div class="chart-err">Pick an existing user on the Data tab first — suggestions are per-user.</div>`;
+          syncInsightsUser();
+          return;
+        }
+
+        // "Past 7 days" deliberately excludes today — today's bars already
+        // live in the "Today's progress" panel, and the per-day breakdown
+        // for the same window now lives under "7-day average" so we don't
+        // duplicate it here. This panel is purely about AI coach output.
+        const endDate = yesterdayLocal();
+        const suggestPath =
+          `/api/meals/user/${encodeURIComponent(uid)}/suggestions?end_date=${encodeURIComponent(endDate)}`;
+
+        panel.innerHTML = `
+          <div class="chart-head">
+            <span>AI coach — past 7 days (ending ${escapeHtml(endDate)}, today excluded)</span>
+            <span class="spacer"></span>
+            <button class="small" data-act="refresh" title="Re-run">⟳</button>
+            <button class="small" data-act="close" title="Close">✕</button>
+          </div>
+          <div class="ai-suggestions" id="aiSuggestionsBlock">
+            <div class="ai-suggestions-head">
+              AI coach — personalized suggestions
+              <span class="ai-pending" id="aiSuggestionsStatus">thinking…</span>
+            </div>
+            <div class="ai-suggestions-body" id="aiSuggestionsBody">
+              <div class="ai-suggestion-skeleton"></div>
+              <div class="ai-suggestion-skeleton"></div>
+            </div>
+          </div>`;
+
+        try {
+          const sugg = await apiCall("POST", suggestPath);
+          renderAiSuggestions(sugg);
+        } catch (err) {
+          const body = document.getElementById("aiSuggestionsBody");
+          const status = document.getElementById("aiSuggestionsStatus");
+          if (status) status.remove();
+          if (body) {
+            body.innerHTML = `<div class="chart-err">AI suggestions failed: ${escapeHtml(err.message || err)}</div>`;
+          }
+        }
+      }
+
+      // Format a day-citation pill label like 'Thu Apr 17'. We parse with
+      // Date.UTC + getUTC* so the label never drifts with the viewer's
+      // timezone — the backend wrote the ISO date as a calendar-day
+      // string, not a timestamp, so we treat it as one.
+      function formatDayLabel(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+        if (!m) return iso;
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        const wd = d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+        const md = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        return `${wd} ${md}`;
+      }
+
+      // Convert suggestion text with inline [[day:...]] / [[meal:...]]
+      // markers into safe HTML with coloured pills. Every literal chunk
+      // of text is HTML-escaped BEFORE concatenation so a cheeky meal
+      // name with `<`, `>`, or `&` can't break out of the DOM. Pills get
+      // a `title` attribute so hovering shows the raw reference — per
+      // the "minimal detail" UX choice.
+      function renderCitationText(text) {
+        if (typeof text !== "string") return "";
+        const re = /\[\[(day|meal):([\s\S]+?)\]\]/g;
+        let out = "";
+        let last = 0;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          out += escapeHtml(text.slice(last, m.index));
+          const kind = m[1];
+          const ref = m[2].trim();
+          if (kind === "day") {
+            const label = formatDayLabel(ref);
+            const tip = `Day: ${ref}`;
+            out += `<span class="ai-cite ai-cite-day" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
+          } else {
+            const tip = `Meal: ${ref}`;
+            out += `<span class="ai-cite ai-cite-meal" title="${escapeHtml(tip)}">${escapeHtml(ref)}</span>`;
+          }
+          last = m.index + m[0].length;
+        }
+        out += escapeHtml(text.slice(last));
+        return out;
+      }
+
+      // Paint the 2 AI suggestions into the pre-rendered skeleton block.
+      // Split out so the retry path (button on failure, future refresh) can
+      // reuse the exact same DOM shape without the table code caring.
+      function renderAiSuggestions(sugg) {
+        const body = document.getElementById("aiSuggestionsBody");
+        const status = document.getElementById("aiSuggestionsStatus");
+        if (!body) return;
+        if (status) status.remove();
+        const items = Array.isArray(sugg.suggestions) ? sugg.suggestions : [];
+        const labels = ["Diet balance", "Meal timing"];
+
+        // Cooldown banner: shown when the backend decided to return a
+        // cached insight instead of generating a fresh one (see
+        // config.AGENT_DEVMODE). We lean on the server-provided
+        // `message` for the user-facing copy so the wording stays in
+        // sync with the Python side, and fall back to a minimal
+        // default if an older server hasn't been redeployed yet.
+        const cooldownHtml = sugg && sugg.cached
+          ? `<div class="ai-suggestions-cooldown">
+               <span class="ai-cooldown-badge">cached</span>
+               <span>${escapeHtml(
+                 sugg.message ||
+                   `Showing a previously generated suggestion. ` +
+                   `Please wait ${sugg.next_available_in_days || 7} more day(s) ` +
+                   `before generating a new one.`
+               )}</span>
+             </div>`
+          : "";
+
+        body.innerHTML = cooldownHtml + items.map((text, i) => `
+          <div class="ai-suggestion">
+            <div class="ai-suggestion-label">${escapeHtml(labels[i] || `Suggestion ${i + 1}`)}</div>
+            <div class="ai-suggestion-text">${renderCitationText(text)}</div>
+          </div>`).join("");
+
+        // Optional per-suggestion citation tally — useful while we're
+        // still tuning the prompt to check the LLM is actually using the
+        // markers. Stays hidden when the response has no citations.
+        const cites = Array.isArray(sugg.citations) ? sugg.citations : [];
+        const totalValid = cites.reduce(
+          (n, list) => n + (Array.isArray(list) ? list.filter(c => c && c.valid).length : 0),
+          0
+        );
+
+        const meta = document.createElement("div");
+        meta.className = "ai-suggestions-meta";
+        meta.innerHTML = `
+          <span>model: <code>${escapeHtml(sugg.model || "?")}</code></span>
+          <span>window: ${escapeHtml(sugg.window_start || "?")} → ${escapeHtml(sugg.end_date || "?")}</span>
+          <span>generated: ${escapeHtml(sugg.generated_at || "?")}</span>
+          <span>citations: <code>${totalValid}</code></span>
+          <span>saved to <code>data/insights.csv</code></span>`;
+        body.appendChild(meta);
+      }
+
+      async function renderWeeklyInsights() {
+        const uid = selectedUserId();
+        if (!uid) { syncInsightsUser(); }
+        // Anchor at yesterday (not today) so the PNG and the per-day
+        // breakdown table below it share the exact same 7-day window.
+        // Also consistent with what the AI coach analyzes, so everything
+        // a user sees on the page refers to the same completed week.
+        const endDate = yesterdayLocal();
+        const chartPath = `/api/meals/user/${encodeURIComponent(uid)}/weekly?end_date=${encodeURIComponent(endDate)}`;
+        const scoresPath = `/api/meals/user/${encodeURIComponent(uid)}/weekly/scores?end_date=${encodeURIComponent(endDate)}`;
+
+        // Kick off the scores fetch in parallel with the PNG render so
+        // the table appears ~immediately once the image finishes.
+        const scoresPromise = apiCall("GET", scoresPath);
+
+        const { blobUrl } = await renderChartInto(
+          insightsEls.weeklyPanel, chartPath, `7-day average — ending ${endDate} (today excluded)`
+        );
+        if (weeklyInsightsUrl) URL.revokeObjectURL(weeklyInsightsUrl);
+        weeklyInsightsUrl = blobUrl;
+
+        // Only append the table if the PNG actually rendered (blobUrl is
+        // null on renderChartInto failure — the panel already shows an
+        // error in that case and appending a table underneath would look
+        // confusing).
+        if (!blobUrl) {
+          // Still swallow the scores promise rejection so it doesn't
+          // surface as an unhandled rejection in the console.
+          scoresPromise.catch(() => {});
+          return;
+        }
+
+        let data;
+        try {
+          data = await scoresPromise;
+        } catch (err) {
+          insightsEls.weeklyPanel.insertAdjacentHTML(
+            "beforeend",
+            `<div class="chart-err" style="margin-top:10px">Score table failed: ${escapeHtml(err.message || err)}</div>`
+          );
+          return;
+        }
+        insightsEls.weeklyPanel.insertAdjacentHTML(
+          "beforeend", renderScoresTableHtml(data, endDate)
+        );
+      }
+
+      // Each panel's idle state is a short description + a Generate button.
+      // Keeping these in functions (instead of static HTML) means the close
+      // (✕) handler can reset to a known-good starting state and that
+      // `renderChartInto` can overwrite freely without hard-coding markup
+      // anywhere else.
+      function resetSuggestionPanel() {
+        insightsEls.suggestionPanel.innerHTML = `
+          <div class="chart-hint">
+            Runs the AI coach on the past 7 days (today excluded — ending
+            yesterday) and returns two personalized suggestions with
+            inline day/meal citations. The per-day score breakdown for
+            the same window lives under <em>7-day average</em>.
+            <div style="margin-top:8px">
+              <button class="small primary" data-act="generate">Generate suggestion</button>
+            </div>
+          </div>`;
+      }
+      function resetDailyPanel() {
+        if (dailyInsightsUrl) { URL.revokeObjectURL(dailyInsightsUrl); dailyInsightsUrl = null; }
+        insightsEls.dailyPanel.innerHTML = `
+          <div class="chart-hint">
+            Renders today's progress chart (uses current date + time).
+            <div style="margin-top:8px">
+              <button class="small primary" data-act="generate">Today's progress</button>
+            </div>
+          </div>`;
+      }
+      function resetWeeklyPanel() {
+        if (weeklyInsightsUrl) { URL.revokeObjectURL(weeklyInsightsUrl); weeklyInsightsUrl = null; }
+        insightsEls.weeklyPanel.innerHTML = `
+          <div class="chart-hint">
+            One bar per nutrient showing the 7-day average score
+            (Σ daily means ÷ 7), with a per-day breakdown table below.
+            Covers the past 7 completed days (today excluded).
+            <div style="margin-top:8px">
+              <button class="small primary" data-act="generate">7-day average</button>
+            </div>
+          </div>`;
+      }
+
+      // One delegated listener per panel handles every button inside it:
+      //   - "generate" (initial state)  -> run the renderer
+      //   - "refresh"  (rendered state) -> re-run the renderer
+      //   - "close"    (rendered state) -> reset to initial state
+      function wireInsightsPanel(panel, onGenerate, onReset) {
+        panel.addEventListener("click", (e) => {
+          const btn = e.target.closest("button[data-act]");
+          if (!btn) return;
+          const act = btn.dataset.act;
+          if (act === "generate" || act === "refresh") onGenerate();
+          else if (act === "close") onReset();
+        });
+      }
+      wireInsightsPanel(insightsEls.suggestionPanel, renderSuggestionInsights, resetSuggestionPanel);
+      wireInsightsPanel(insightsEls.dailyPanel,      renderDailyInsights,      resetDailyPanel);
+      wireInsightsPanel(insightsEls.weeklyPanel,     renderWeeklyInsights,     resetWeeklyPanel);
+
+      // Prime every panel so the Generate buttons appear on first open.
+      resetSuggestionPanel();
+      resetDailyPanel();
+      resetWeeklyPanel();
+
+      // Default user to auto-select on first paint.
+      //
+      // Two sources, in preference order:
+      //   1. CONFIGURED_DEFAULT_USER_ID — templated in from config.py's
+      //      DEFAULT_USER_ID by frontend/server.py. Leaving the config
+      //      blank substitutes an empty string here, which is filtered out
+      //      by the UUID regex below.
+      //   2. FALLBACK_USER_ID — the original hard-coded canonical account
+      //      (the seeded demo user). Used whenever #1 is missing, malformed,
+      //      or not present in the meals.csv users list.
+      //
+      // If neither candidate exists server-side (fresh DB, different
+      // deploy), the dropdown lands on "+ new user" the same way it did
+      // before this indirection was added.
+      const CONFIGURED_DEFAULT_USER_ID = "__DEFAULT_USER_ID__";
+      const FALLBACK_USER_ID = "a08e2e59-43b3-418f-8d83-f894f824175b";
+      const UUID_RE =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+      // Seed the meal form: today's date + one blank row + populated user list
+      mealEls.date.value = todayLocal();
+      addMealRow("morning", "");
+      // Seed the Quick add form too — same date + initial counter +
+      // disabled-submit state. User list gets mirrored right after
+      // refreshUsers() resolves below.
+      quickEls.date.value = todayLocal();
+      updateFoodCounter();
+
+      // Build the candidate list once: configured default first (if it
+      // parses as a UUID), then the hard-coded fallback, de-duped.
+      const bootCandidates = [];
+      if (UUID_RE.test(CONFIGURED_DEFAULT_USER_ID)) {
+        bootCandidates.push(CONFIGURED_DEFAULT_USER_ID);
+      }
+      if (!bootCandidates.includes(FALLBACK_USER_ID)) {
+        bootCandidates.push(FALLBACK_USER_ID);
+      }
+
+      // Load users once, then try each candidate in order. We reach into
+      // the populated <select>'s options to decide which one actually
+      // exists — no extra HTTP call needed. On total miss, the dropdown
+      // stays on "+ new user" and we skip the row auto-load.
+      refreshUsers(null).then(async () => {
+        const existing = new Set(
+          [...mealEls.userSelect.options].map((o) => o.value)
+        );
+        let picked = null;
+        for (const cand of bootCandidates) {
+          if (existing.has(cand)) {
+            picked = cand;
+            break;
+          }
+        }
+        if (picked) {
+          mealEls.userSelect.value = picked;
+          updateUserReadout();
+        }
+        syncInsightsUser();
+        syncQuickFromDashboard();
+        refreshQuickNotifications();
+        // Evaluate today's Quick-add slot for the picked user so the
+        // textarea locks on first paint if a row already exists for
+        // (picked, today, morning).
+        syncQuickExistingRow();
+        if (picked) {
+          await reloadUserRows(picked);
+        }
+      });
+
+      checkHealth();
+    </script>
+  </body>
+</html>

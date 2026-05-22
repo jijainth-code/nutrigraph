@@ -1,0 +1,65 @@
+# Keep the build context minimal — anything excluded here is invisible to
+# `docker build` and never reaches the image. Mirror of .gitignore plus a
+# few runtime-only dirs we don't want baked in.
+
+# Version control / project metadata
+.git
+.gitignore
+.gitattributes
+
+# Virtual environments (host-side, not needed in the container)
+.venv
+venv
+env
+
+# Python caches / bytecode
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Tooling caches
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+.tox
+
+# Editor / OS noise
+.DS_Store
+.vscode
+.idea
+*.swp
+*.swo
+
+# Runtime state — the container bind-mounts ./data from the host so this
+# directory is picked up at runtime instead of baked into the image.
+data
+*.sqlite
+*.sqlite-*
+checkpoints.sqlite*
+
+# Secrets — injected via docker-compose `env_file` at runtime, never
+# built into the image.
+.env
+.env.*
+
+# Logs / temp output
+*.log
+nohup.out
+tmp
+.tmp
+
+# Dev-only scripts / docs we don't need at runtime inside the container
+scripts
+README.md
+agent-transcripts
+
+# Docker config (doesn't need to be in the image itself)
+Dockerfile
+.dockerignore
+docker-compose.yml
+docker-compose.*.yml
